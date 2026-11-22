@@ -1,6 +1,6 @@
 # Sgr A*, the black hole at the Galactic center
 
-This document explains what a black hole is and what you see when you look at one, the problems that shaped how EMMA draws it, and how I built that. The black hole in EMMA is Sagittarius A* (Sgr A*, said "Sagittarius A-star"), at the center of the Milky Way, 8.15 kpc from the Sun. It has about 4.3 million times the Sun's mass. `relativity.md` explains how EMMA turns black holes into bodies that pull, and the preset with the stars that orbit Sgr A*.
+This document explains what a black hole is and what you see when you look at one, and the problems that shaped how EMMA draws it. The code is in `personal/black-hole-code.md`. The black hole in EMMA is Sagittarius A* (Sgr A*, said "Sagittarius A-star"), at the center of the Milky Way, 8.15 kpc from the Sun. It has about 4.3 million times the Sun's mass. `relativity.md` explains how EMMA turns black holes into bodies that pull, and the preset with the stars that orbit Sgr A*.
 
 ## 1. Black holes: what they are and why we need them
 
@@ -262,94 +262,6 @@ Decision: a Go to Sgr A* button in the Black holes tab. It sets Follow to Sgr A*
 Problem: the picture is so different from a flat one that it's hard to tell which parts are gravity's doing.
 
 Decision: two switches. Untick Bend light and the light travels in straight lines, as if gravity didn't affect it: the shadow shrinks to the horizon itself, the thin disk turns into a flat ellipse, and the stars stay where they are. Untick Doppler and the gas glows the same in every direction, with only the gravitational redshift left: the Interstellar version.
-
-## 3. How I built it
-
-### One ray per pixel
-
-The camera is EMMA's `Camera`, with a 45° field of view and right, up and forward axes. For each pixel the shader builds a direction and starts a ray at the eye:
-
-```glsl
-vec2 q = gl_FragCoord.xy - uCenter;
-vec3 v = normalize(uForward * uFocal + uRight * q.x + uUp * q.y);
-vec3 x = uEye;
-```
-
-### The pull
-
-```glsl
-vec3 pull(vec3 x, float h2) {
-    float r2 = dot(x, x);
-    return -1.5 * h2 * x / (r2 * r2 * sqrt(r2)) * uBend;
-}
-```
-
-`uBend` is 1 with Bend light on and 0 with it off, so unticking it sends light straight.
-
-### Stepping
-
-```glsl
-float dt = max(0.06 * r, 0.01);
-vec3 xn = x + v * dt + 0.5 * a * dt * dt;
-vec3 an = pull(xn, h2);
-vec3 vn = v + 0.5 * (a + an) * dt;
-```
-
-That's velocity Verlet: move with the current acceleration, work out the new one, then update the velocity with the average of the two.
-
-### The sky
-
-```glsl
-float lon = atan(d.y, d.x);
-float lat = asin(clamp(d.z, -1.0, 1.0));
-return texture2D(uSky, vec2(lon / (2.0 * PI) + 0.5, 0.5 - lat / PI)).rgb;
-```
-
-`Renderer::bakeSky` draws the stars into the map once and copies it into a plain `sf::Texture`, which has its first row at the top, as this lookup expects.
-
-### The real gas
-
-For each step of a ray, the shader adds the glow of the gas at the step's midpoint:
-
-```glsl
-glow += j * g * g * g * g * length(xn - x);
-```
-
-`j` is the gas's glow there, `g⁴` the Doppler brightening, and `length(xn - x)` how far the ray went through it.
-
-### Drawing it
-
-`Renderer::drawBlackHole` runs right after the starfield:
-
-1. The eye's position relative to the hole is worked out in double precision, then divided by Rs.
-2. If the true shadow would be at least 1 px in radius, the shader runs over the whole view. Otherwise the hole is a flat ring marker.
-3. The first time the shader is needed, `bakeSky()` draws the sky map.
-4. `app/BlackHoleShader.hpp` holds the shader as a string, so there's no separate file to lose. It's written for GLSL 1.10, the version SFML uses. Every direction it gets is turned into Galactic coordinates first, the sky map's frame.
-5. The picture is rendered into an `sf::RenderTexture` and kept, and rendered again only when a key of 19 numbers, the eye, the view, the window and every setting, changes.
-
-`main.cpp` draws black holes before everything else, since a ray-traced one covers the whole view. Only the hole that looks biggest is ray traced; the others are drawn as markers.
-
-### Code map
-
-| File | What's there |
-|---|---|
-| `engine/include/emma/BlackHole.hpp` | `schwarzschildRadiusAU`, `PHOTON_SPHERE`, `SHADOW_RADIUS`, `ISCO`; the ray step (`Ray`, `startRay`, `stepRay`, `traceRay`), the same as the shader's; `orbitSpeed` and `frequencyShift` |
-| `engine/include/emma/Galaxy.hpp` | `SGR_A_MASS`, `galacticCenter()`, `sgrASpinAxis()` |
-| `app/SceneFrame.hpp` | `galacticCenter()` in scene coordinates; `toGalactic` and `fromGalactic` for directions |
-| `app/Camera.hpp` | `rightAxis()`, `upAxis()`, `forwardAxis()`, `eyeOffset()` |
-| `app/BlackHoleShader.hpp` | the shader |
-| `app/Renderer.hpp/.cpp` | `drawBlackHole`, `traceBlackHole`, `bakeSky`, `drawFlatBlackHole`, `shadowPixels` |
-| `app/Ui.hpp/.cpp` | the Black holes tab, Sgr A* in the Follow list, its label and tooltip |
-| `app/main.cpp` | Go to, following a hole, drawing holes after the starfield, labels and tooltips |
-| `tests/physics_tests.cpp` | the tests below |
-
-### Tests
-
-1. `black_hole_radius`: Rs for 4.3 million M☉ is 0.084887 AU, and the Sun's is 2.9533 km, from G and c in `Constants.hpp`. A wrong unit for the speed of light would fail it.
-2. `black_hole_shadow`: a ray aimed 2.5 Rs off center falls in, and one aimed 2.7 Rs off center escapes. A wrong factor in the pull would fail it.
-3. `black_hole_photon_sphere`: a ray started sideways at r = 1.5 stays within 2% of that radius for a quarter turn. The circle is unstable, so the test follows it for a quarter turn.
-4. `black_hole_bending`: a ray passing 1,000 Rs away bends by 2/b to within 2%.
-5. `black_hole_doppler`: at r = 3 the gas moves at 0.5 c, and g is √2 = 1.414 for gas moving straight toward you and √2/3 = 0.471 for gas moving straight away. A flipped sign would fail it.
 
 ## Things to try
 

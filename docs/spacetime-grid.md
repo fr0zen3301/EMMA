@@ -1,6 +1,6 @@
 # The spacetime grid
 
-This document explains what spacetime is, why clocks running slow near a mass is what holds orbits together, and what a picture of it can and can't show. Then it covers the problems that shaped EMMA's bent grid, and how I built it. Tick Bend the grid in the View tab and the flat grid becomes a sheet with a dip under every mass. It builds on `relativity.md`, which explains what relativity is.
+This document explains what spacetime is, why clocks running slow near a mass is what holds orbits together, and what a picture of it can and can't show. Then it covers the problems that shaped EMMA's bent grid. The code is in `personal/spacetime-grid-code.md`. Tick Bend the grid in the View tab and the flat grid becomes a sheet with a dip under every mass. It builds on `relativity.md`, which explains what relativity is.
 
 ## 1. Spacetime: what it is and why we need it
 
@@ -126,90 +126,6 @@ Problem: the sheet isn't to scale, so the real numbers need to be somewhere.
 
 Decision: a line under the Depth slider says how much slower a clock at the middle of the view runs, as a fraction and as time lost in a year. It uses √(1 − 2ψ), which is exact for one mass that doesn't spin, so it's exact next to a lone black hole.
 
-## 3. How I built it
-
-### One well
-
-`sheet::well` in `app/SpacetimeSheet.hpp` is one mass's ψ at distance r, with s the ball's radius:
-
-```cpp
-inline double well(double mass, double r, double s) {
-    if (r >= s && r > 0.0) return GM_PER_C2 * mass / r;
-    if (s <= 0.0) return 0.0;
-    return GM_PER_C2 * mass * (3.0 * s * s - r * r) / (2.0 * s * s * s);
-}
-```
-
-`GM_PER_C2` is G/c² in AU per solar mass, about 1.48 km. `sheet::depthAt` adds every mass's well, with each ball at least as wide as the smoothing:
-
-```cpp
-for (const Mass& m : masses) psi += well(m.mass, (p - m.at).magnitude(), std::max(m.radius, smoothing));
-```
-
-### The falling view
-
-```cpp
-inline double dip(const std::vector<Mass>& masses, const FallingFrame& frame, const emma::Vector3D& p,
-                  double smoothing = 0.0) {
-    return depthAt(masses, p, smoothing) - frame.level - frame.slope.dot(p - frame.at);
-}
-```
-
-`fallingAt` fills a `FallingFrame` with ψ's level and slope at the target, and `dip` subtracts them at each point.
-
-### Drawing the sheet
-
-`Renderer::drawGrid` works out every point's dip, finds the shallowest and the deepest, and sets the scale:
-
-```cpp
-const double range = high - low;
-const double want = range > 0.0 ? sheetDepth * camera.distance / range : 0.0;
-if (sheetScale <= 0.0 || want <= 0.0 || want > 10.0 * sheetScale || want < 0.1 * sheetScale)
-    sheetScale = want;
-else
-    sheetScale += SHEET_EASE * (want - sheetScale);
-```
-
-Each frame the scale moves 15% of the way toward the value it wants, unless the change is more than ten times, which it takes at once. Then each point hangs below the plane:
-
-```cpp
-const std::size_t index = static_cast<std::size_t>((f * count + k) * points + j);
-if (bend) p.z -= sheetScale * (sheetDips[index] - top);
-```
-
-`top` is the shallowest dip on the grid.
-
-### The readout
-
-`drawGrid` returns ψ at the middle of the view, with the bodies' real sizes, and `sheet::clockSlowdown` turns it into how much a clock there lags:
-
-```cpp
-inline double clockSlowdown(double psi) {
-    const double rate = 1.0 - 2.0 * psi;
-    return rate > 0.0 ? 1.0 - std::sqrt(rate) : 1.0;
-}
-```
-
-The Depth slider's label, such as "25%", is written as `"25%%"`. ImGui reads a slider's label as a number format, the way `printf` does, so a plain `%` would start a format code; `%%` prints one percent sign. The slider also uses `ImGuiSliderFlags_NoRoundToFormat`, so ImGui keeps the value as it is instead of rounding it to the label's digits.
-
-### Code map
-
-| File | What's there |
-|---|---|
-| `app/SpacetimeSheet.hpp` | `sheet::Mass`, `well`, `wellSlope`, `depthAt`, `slopeAt`, `clockSlowdown`, `FallingFrame`, `fallingAt`, `dip` |
-| `app/Renderer.hpp` / `Renderer.cpp` | `drawGrid` takes the masses and a depth, samples the dip along each line in four pieces per cell, and returns ψ at the target |
-| `app/Ui.hpp` / `Ui.cpp` | Bend the grid and Depth in the View tab, and the clock readout |
-| `app/main.cpp` | gathers the heaviest bodies, and Sgr A* in the solar system, for the sheet |
-| `tests/view_tests.cpp`, `CMakeLists.txt` | the three tests below |
-
-### Tests
-
-The sheet's math is in a header of its own so `view_tests` can check it without opening a window.
-
-1. `sheet_clocks`: a clock on the Sun's surface loses 2.1225 × 10⁻⁶, at 1 AU 9.8706 × 10⁻⁹, and on Earth's surface 6.961 × 10⁻¹⁰. At 1.5 Rs from a black hole it runs at exactly √(1/3) of the far rate. At the horizon and inside it, it stops.
-2. `sheet_ball`: inside a body the well meets the outside with the same value and slope at the surface, and is 1.5 G M/(c² R) at the center. Its slope is its gradient, inside and out.
-3. `sheet_falling`: falling at 1 AU from the Sun, the sheet is zero at the falling point. 0.005 AU away it dips along the line to the Sun by ψ (d/r)² and rises across it by half that, and the tide left over is under 1% of the slope it replaces.
-
 ## Things to try
 
 1. In the solar system, tick Bend the grid and press T for the top view, then turn the view a little. The Sun's well is the only one you'll see at this scale. Follow Jupiter and zoom in to see its own.
@@ -239,14 +155,6 @@ The sheet's math is in a header of its own so `view_tests` can check it without 
 | Dip | How much deeper than the middle of the view the sheet is at a point, once the uniform pull is taken away |
 | Smoothing | Drawing each well at least three quarters of a grid cell wide, so lines can't miss it |
 | Uniform ball | A body of the same density throughout: its well rounds off inside it instead of going to infinity |
-
-### C++
-
-- `namespace sheet { ... }` groups the sheet's functions under one name, so you call them as `sheet::well` and `sheet::dip`, and they can't clash with others.
-- `inline` functions in a header can be included by several `.cpp` files, here the renderer and the tests, without "defined twice" errors from the linker.
-- A default argument, `double smoothing = 0.0`, lets a caller leave the last argument out. The readout calls `depthAt(masses, t)` with the real sizes; the drawing passes a smoothing.
-- `std::max(m.radius, smoothing)` picks the larger of two values: the body's radius, or the smoothing if that's wider.
-- A `struct` like `FallingFrame` bundles values that belong together, so `dip` takes one argument instead of three.
 
 ## Sources
 

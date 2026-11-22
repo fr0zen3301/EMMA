@@ -1,6 +1,6 @@
 # General relativity, black holes as bodies, and the S-stars
 
-This document explains what relativity is and why it makes orbits turn, what a black hole needs to be a body in a simulation, and how astronomers measure the stars that orbit Sgr A*. Then it covers the problems that shaped how EMMA adds all three, and how I built them. `black-hole.md` explains what a black hole is and how EMMA ray traces one; this document builds on it.
+This document explains what relativity is and why it makes orbits turn, what a black hole needs to be a body in a simulation, and how astronomers measure the stars that orbit Sgr A*. Then it covers the problems that shaped how EMMA adds all three. The code is in `personal/relativity-code.md`. `black-hole.md` explains what a black hole is and how EMMA ray traces one; this document builds on it.
 
 ## 1. Relativity, black holes and the S-stars: what they are and why we need them
 
@@ -217,123 +217,6 @@ Problem: GRAVITY sees the orbits from Earth, and a top-down view would look noth
 
 Decision: the camera starts out looking from Earth along the line of sight, so the orbits look the way GRAVITY sees them, with east to the left. The camera can't roll, so it keeps the ecliptic's north up, which at Sgr A* is within 1.5° of the sky's north. The view is 3,000 AU across, about 0.36″, and time runs at half a year a second, so S2 goes round in about 32 seconds.
 
-## 3. How I built it
-
-### The extra pull
-
-`Gravity::accelerate` adds the extra pull to Newton's in the same loop over pairs. For each pair, s is how strongly the two pull each other per unit of the other's mass:
-
-```cpp
-const Vector3D d = bodies[j].position - bodies[i].position;
-const double r2 = d.lengthSquared() + eps2;
-double s = units::G / (r2 * std::sqrt(r2));
-if (gr != 0.0) s += gr * (bodies[i].mass + bodies[j].mass) / (r2 * r2);
-bodies[i].acceleration += d * (s * bodies[j].mass);
-bodies[j].acceleration -= d * (s * bodies[i].mass);
-```
-
-`gr` is `relativity * RELATIVITY_PULL`, with `RELATIVITY_PULL` = 6 G²/c² and `relativity` the Exaggerate factor. The same `s` goes into both bodies, with opposite signs, so Newton's third law holds. Above 64 bodies, `markHosts` picks the 16 heaviest with `std::partial_sort`, which sorts only the first 16 places of a list, and a second loop adds the extra pull for pairs that include one.
-
-### The energy
-
-`Gravity::potentialEnergy` adds the matching term, for the same pairs:
-
-```cpp
-potential -= units::G * mi * mj / std::sqrt(r2);
-if (gr != 0.0 && (everyPair || marks[i] || marks[j])) potential -= gr * mi * mj * (mi + mj) / r2;
-```
-
-Here `gr` is half of `relativity * RELATIVITY_PULL`, so the term is −3 G² m₁ m₂ (m₁ + m₂)/(c² r²). The force is exactly this energy's slope. `Simulation::predictPath` uses the same extra pull, so the dashed preview of a new body's path turns too.
-
-### Black holes
-
-`Body` has a type, `BodyType::Ordinary` or `BodyType::BlackHole`, and for black holes a spin and a spin axis. `Body::blackHole` makes one:
-
-```cpp
-const double a = std::clamp(s, 0.0, blackhole::MAX_SPIN);
-Body hole(std::move(n), std::move(k), m, blackhole::horizonRadiusAU(m, a), HOLE_COLOR, pos, vel);
-hole.type = BodyType::BlackHole;
-hole.spin = a;
-```
-
-`std::move(n)` hands the name string over to the new body instead of copying it. `horizonRadiusAU` is the formula for r₊:
-
-```cpp
-inline double horizonRadiusAU(double mass, double spin) {
-    const double a = std::clamp(spin, 0.0, MAX_SPIN);
-    return 0.5 * schwarzschildRadiusAU(mass) * (1.0 + std::sqrt(1.0 - a * a));
-}
-```
-
-When two bodies merge, `mergePair` decides which one survives:
-
-```cpp
-const bool holeA = bodies[a].isBlackHole(), holeB = bodies[b].isBlackHole();
-const std::size_t keepIndex = holeA != holeB ? (holeA ? a : b) : (bodies[a].mass >= bodies[b].mass ? a : b);
-```
-
-If exactly one is a hole, it's kept; otherwise the heavier is. If the survivor is a hole, its radius becomes the horizon for the new mass.
-
-### The preset
-
-`Presets.cpp` builds each star from its sky elements and turns it into the ecliptic frame with `galaxy::skyFrame`:
-
-```cpp
-const double longPeri = star.node + star.argPeri;
-const OrbitState o = keplerState(mu, a, star.e, longPeri, longPeri + meanAnomaly, star.incl, star.node);
-const Vector3D position = sky.north * o.position.x + sky.east * o.position.y + sky.away * o.position.z;
-```
-
-`keplerState` takes longitudes measured from the node's reference direction, which here is north, so the longitude of pericenter is Ω + ω. The scenario's `lookDirection` is `sky.away`, and the app turns the camera to look along it when the preset loads.
-
-`skyFrame` builds the three directions from right ascension and declination:
-
-```cpp
-inline SkyFrame skyFrame(double ra, double dec) {
-    const double ca = std::cos(ra), sa = std::sin(ra), cd = std::cos(dec), sd = std::sin(dec);
-    return SkyFrame{equatorialToEcliptic(Vector3D(-sd * ca, -sd * sa, cd)),
-                    equatorialToEcliptic(Vector3D(-sa, ca, 0.0)),
-                    equatorialToEcliptic(Vector3D(cd * ca, cd * sa, sd))};
-}
-```
-
-The third direction is the star's own direction on the sky; north and east are at right angles to it, along the lines of declination and right ascension.
-
-### The app
-
-The Physics tab has General relativity and Exaggerate, the Add tab the Black hole switch and Spin, and the Black holes tab appears whenever a hole is on show. The renderer draws any hole, given its position, mass and axis.
-
-### Code map
-
-| File | What's there |
-|---|---|
-| `engine/include/emma/Constants.hpp` | `SPEED_OF_LIGHT` in AU per day |
-| `engine/include/emma/BlackHole.hpp` | `MAX_SPIN`, `horizonRadiusAU` |
-| `engine/include/emma/Body.hpp`, `engine/src/Body.cpp` | `BodyType`, `spin`, `spinAxis`, `Body::blackHole`, `describeBlackHole`, `HOLE_COLOR` |
-| `engine/src/Collisions.cpp` | a black hole survives every merge, and its horizon grows |
-| `engine/include/emma/Gravity.hpp`, `engine/src/Gravity.cpp` | `relativity`, `RELATIVITY_PULL`, `RELATIVITY_HOSTS`, the extra pull and potential |
-| `engine/include/emma/Simulation.hpp`, `engine/src/Simulation.cpp` | `addBody(const Body&)`, `setRelativity`, `lookDirection`; the preview turns too |
-| `engine/include/emma/Galaxy.hpp` | `SGR_A_RA`, `SGR_A_DEC`, `SkyFrame`, `skyFrame` |
-| `engine/include/emma/Presets.hpp`, `engine/src/Presets.cpp` | `Preset::GalacticCenter`, `Scenario::lookDirection`, the S-stars |
-| `app/Renderer.hpp`, `app/Renderer.cpp` | `BlackHoleSight`; `drawBlackHole` takes any hole; `shadowPixels` |
-| `app/Ui.hpp`, `app/Ui.cpp` | General relativity and Exaggerate; the Black hole switch and Spin; the Black holes tab; tooltips |
-| `app/main.cpp` | every hole drawn, the biggest-looking one ray traced; Go to for named holes; the preset's view |
-
-### Tests
-
-The turn of an orbit is measured with its eccentricity vector, which points from the central body toward the pericenter, and whose length is the eccentricity:
-
-```
-e = ((v² − μ/r) r − (r·v) v) / μ
-```
-
-r and v are the orbiting body's position and velocity relative to the central one, and μ = G (M + m). Relativity makes this vector wobble a little along the orbit, but the wobble is zero at both ends of the ellipse, the pericenter and the apocenter. So the tests compare it at successive apocenters, or perihelia for Mercury. They find those moments where r·v changes sign, and interpolate to them.
-
-1. `black_hole_horizon`: a hole that doesn't spin has its horizon at Rs, and at spin 0.998 at 0.531607 Rs. A spin above 0.998 is held there. `Body::blackHole` sets the type, the radius and a unit axis.
-2. `black_hole_swallow`: a 5 M☉ hole and a 20 M☉ star fall together. The hole survives with its name and spin, 25 M☉, a horizon for 25 M☉, and no momentum.
-3. `mercury_precession`: the Sun and Mercury alone, for a century, with IAS15. With relativity the perihelion turns 42.98″ a century, to within 1% of the formula; without it, it doesn't turn. The other planets are left out so their 532″ a century doesn't mix in.
-4. `s2_precession`: the preset itself, with IAS15. S2 passes pericenter at 2018.38 ± 0.01, 120 AU from Sgr A*, at 7,500 to 7,900 km/s, which checks the sky frame and the starting date. Between its 2026 and 2042 apocenters its orbit turns by relativity's 12.2′, to within 1%, and by nothing without relativity. The energy, relativity's term included, drifts by less than 10⁻¹⁰ over the 25 years. The test then runs Verlet at the preset's 1-day step and prints how far Verlet's own error turns the orbit, with and without relativity.
-
 ## Things to try
 
 1. Load Sgr A* and the S-stars and let it run. S2 swings through pericenter in May 2018, about three seconds in, and S29 and S55 follow in 2021.
@@ -392,14 +275,6 @@ r and v are the orbiting body's position and velocity relative to the central on
 | Interferometer | Several telescopes combined to see as sharply as one as wide as the distance between them |
 | Binet's equation | The equation for the shape of an orbit under a pull toward a center, in u = 1/r |
 | Symplectic | An integrator whose energy error rises and falls around a fixed value instead of growing |
-
-### C++
-
-- `enum class BodyType { Ordinary, BlackHole };` is a list of named values. `enum class` keeps the names inside the type, so you write `BodyType::BlackHole`, and it can't be mixed up with plain numbers.
-- `std::clamp(s, 0.0, MAX_SPIN)` keeps the spin within 0 and 0.998.
-- `std::move` on a `std::string` hands its text over to a new owner instead of copying it, which is cheaper.
-- `std::partial_sort` sorts only the first k places of a list, enough to find the 16 heaviest bodies without sorting them all.
-- The ternary operator nests: `holeA != holeB ? (holeA ? a : b) : (...)` reads "if exactly one is a hole, pick it; otherwise pick the heavier".
 
 ## Sources
 

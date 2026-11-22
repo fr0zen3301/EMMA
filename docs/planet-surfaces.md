@@ -1,6 +1,6 @@
 # Planet surfaces
 
-This document explains how a planet's real surface can be drawn from a map, turned the right way and lit by the Sun, the problems that shaped how EMMA does it, and how I built it. Zoom in on the Sun, a planet or the Moon, and EMMA draws it turned the way it faced at the simulated moment. Earth shows city lights on its night side and clouds over the day side. The Moon's craters show along the line between day and night, and Saturn has its rings, with the planet's shadow on them and their shadow on the planet.
+This document explains how a planet's real surface can be drawn from a map, turned the right way and lit by the Sun, and the problems that shaped how EMMA does it. The code is in `personal/planet-surfaces-code.md`. Zoom in on the Sun, a planet or the Moon, and EMMA draws it turned the way it faced at the simulated moment. Earth shows city lights on its night side and clouds over the day side. The Moon's craters show along the line between day and night, and Saturn has its rings, with the planet's shadow on them and their shadow on the planet.
 
 ## 1. Planet surfaces: what they are and why we need them
 
@@ -124,104 +124,6 @@ Problem: running the surface program for every pixel of the view, for every plan
 
 Decision: run it on a square just around the body and its rings, or over the whole view when the eye is close.
 
-## 3. How I built it
-
-### Switching from the marker
-
-`Renderer::drawBodies` tries the surface once the body's true radius on screen reaches 3 px and has caught up with its marker, and draws the flat disc otherwise:
-
-```cpp
-const double trueRadius = b.radius * camera.focal() / depth[i];
-const bool surface = trueRadius >= SURFACE_FROM_PX && trueRadius + 1e-3 >= r &&
-                     drawSurface(target, camera, frame, b, p, static_cast<float>(trueRadius), sun, julianDay);
-if (!surface) drawDisc(target, p, r, toColor(b.color));
-```
-
-`drawSurface` returns false when the body has no rotation model or no map, or when shaders aren't available.
-
-### The maps
-
-The maps live in the `textures` folder, which the build copies next to the executable. They're named after the body in lowercase: `earth.jpg`, `earth_night.jpg`, `earth_clouds.jpg`, `moon_height.jpg`, `saturn_ring.png`, and so on. `Renderer::surfaceFor` loads them the first time:
-
-```cpp
-maps.color = loadTexture(base + ".jpg", true);
-maps.night = loadTexture(base + "_night.jpg", true);
-maps.clouds = loadTexture(base + "_clouds.jpg", true);
-maps.height = loadTexture(base + "_height.jpg", true);
-maps.rings = loadTexture(base + "_ring.png", false);
-```
-
-Each one is a `std::optional<sf::Texture>`, empty when the file isn't there.
-
-### The body's axes
-
-`engine/src/Spin.cpp` holds each body's IAU model and works out its axes for a date:
-
-```cpp
-const Vector3D pole(std::cos(dec) * std::cos(ra), std::cos(dec) * std::sin(ra), std::sin(dec));
-// Where the body's equator crosses Earth's equator
-const Vector3D node(-std::sin(ra), std::cos(ra), 0.0);
-// Turn from there by w to find longitude 0
-Axes axes;
-axes.x = node * std::cos(w) + pole.cross(node) * std::sin(w);
-axes.z = pole;
-axes.y = pole.cross(axes.x);
-```
-
-Before that, W is brought back into one turn:
-
-```cpp
-const double wDegrees = std::fmod(m.meridian + m.meridianRate * d, 360.0) +
-                        m.meridianAmplitude * std::sin(angle(m.meridianAngle, m.meridianAngleRate));
-```
-
-`eclipticAxes` turns all three axes into the ecliptic frame the simulation runs in, and `drawSurface` turns them again into the picture's frame, which matters in the galaxy view.
-
-### The shader
-
-`app/SurfaceShader.hpp` holds the program the graphics card runs for every pixel, written for GLSL 1.10, the version SFML uses. The renderer works out the equatorial radius from the mean one:
-
-```cpp
-const double polar = 1.0 - model->flattening;
-const double equatorial = body.radius / std::cbrt(polar);
-```
-
-and passes the shader the eye, the camera's axes and the Sun's direction, all in the body's axes and in equatorial radii.
-
-The seam trick is a few lines:
-
-```glsl
-vec2 mapCoords(vec3 p) {
-    float lon = atan(p.y, p.x) / (2.0 * PI);
-    float lat = asin(clamp(p.z / length(p), -1.0, 1.0)) / PI;
-    float u1 = lon + 0.5;
-    float u2 = fract(lon) + 0.5;
-    float u = fwidth(u1) <= fwidth(u2) + 0.000001 ? u1 : u2;
-    return vec2(u, 0.5 - lat);
-}
-```
-
-`fwidth` measures how fast a value changes between neighboring pixels. `u1` jumps at ±180° and `u2` at 0°, and each pixel uses whichever is smooth there.
-
-### Code map
-
-| File | What's there |
-|---|---|
-| `engine/include/emma/Spin.hpp`, `engine/src/Spin.cpp` | The IAU models for the Sun, the planets and the Moon, and each body's axes at a date |
-| `app/SurfaceShader.hpp` | The shader |
-| `app/Renderer.hpp/.cpp` | `drawSurface`, `surfaceFor`, `loadTexture`; `drawBodies` switches from the marker to the surface |
-| `app/SceneFrame.hpp` | `direction()` turns a simulation direction into the picture's frame, for the galaxy view |
-| `app/main.cpp` | Passes the simulated date to `drawBodies`, and tells the renderer where the executable is |
-| `CMakeLists.txt` | Copies `textures` next to the executable and builds `Spin.cpp` |
-
-### Tests
-
-`body_spin` checks three things:
-
-1. At J2000, Greenwich points to right ascension 280.147°, 90° past the IAU's 190.147°. A wrong sign or a mixed-up axis would fail it.
-2. Earth's axis tilts 23.4393° from the ecliptic's pole, Saturn's about 28.05° and the Moon's about 1.5°. These catch a mistake in turning equatorial coordinates into ecliptic ones.
-3. The axes of Earth, the Moon, Mars, Jupiter and Neptune are still exactly at right angles and one unit long after 9,000 days, millions of degrees of spin later.
-
 ## Things to try
 
 1. Follow Earth and zoom in until it's a few hundred pixels across. Turn the view to the night side and find the city lights, then run time at a few hours per second and watch the day move across the continents.
@@ -241,14 +143,6 @@ vec2 mapCoords(vec3 p) {
 | Limb darkening | A star looking dimmer toward its edge |
 | Mipmaps | Smaller copies of a map, used when it's drawn small |
 | Shader | A small program the graphics card runs once for every pixel |
-
-### C++ and GLSL
-
-- `std::optional<sf::Texture>` holds a texture or nothing. A missing map file leaves it empty, and `if (maps.night)` checks before using it.
-- `std::fmod(a, 360.0)` is the remainder after dividing by 360, for doubles: it brings an angle back into one turn.
-- `std::cbrt` is the cube root.
-- In GLSL, `uniform` values are the same for every pixel, like the eye's position; the C++ side sets them with `setUniform` before drawing.
-- `fwidth(x)` in GLSL measures how fast x changes between a pixel and its neighbors.
 
 ## Sources
 

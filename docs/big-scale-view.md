@@ -1,6 +1,6 @@
 # The big-scale view
 
-This document explains how far the Galaxy's distances reach and how they're measured, the problems that came with fitting the solar system and the Galactic center into one picture at their true distances, and how I built it. Nothing in the picture is drawn closer than it really is: the Galactic center is 8.15 kpc away, about 1.68 billion AU, and the camera can back out to about 48 kpc. `galaxy-view.md` explains the Sun's path around the Galactic center, and `black-hole.md` explains Sgr A*, the black hole there.
+This document explains how far the Galaxy's distances reach and how they're measured, and the problems that came with fitting the solar system and the Galactic center into one picture at their true distances. The code is in `personal/big-scale-view-code.md`. Nothing in the picture is drawn closer than it really is: the Galactic center is 8.15 kpc away, about 1.68 billion AU, and the camera can back out to about 48 kpc. `galaxy-view.md` explains the Sun's path around the Galactic center, and `black-hole.md` explains Sgr A*, the black hole there.
 
 ## 1. Galactic distances: what they are and why we need them
 
@@ -80,63 +80,6 @@ where P is how far the target is from the origin.
 
 Decision: the camera subtracts its target from every point first, in double precision, before anything turns into pixels (`3d-camera.md`), so only small numbers reach the graphics card. Zooming out is never a concern: at 10¹⁰ AU a pixel covers about 10⁷ AU, so any rounding is billions of times too small to see. Near the Galactic center, 4 × 10⁻⁴ AU is still far finer than needed for Sgr A*: its event horizon is about 0.085 AU in radius, and Go to Sgr A* puts you 28 of its Schwarzschild radii away, about 2.4 AU. In the Sgr A* and S-stars preset, Sgr A* sits at that preset's own origin, so the question doesn't come up there.
 
-## 3. How I built it
-
-### The units
-
-`Constants.hpp` keeps the new units next to the AU:
-
-```cpp
-constexpr double SPEED_OF_LIGHT_KMS = 299792.458;  // exact
-constexpr double AU_PER_PARSEC = 648000.0 / PI;    // about 206,265 AU
-constexpr double AU_PER_LIGHT_YEAR = SPEED_OF_LIGHT_KMS * SECONDS_PER_DAY * DAYS_PER_YEAR / KM_PER_AU;  // about 63,241 AU
-```
-
-`AU_PER_LIGHT_YEAR` is built from four other constants, and the compiler works out the product once, while compiling. `Galaxy.hpp` turns its `R0_KPC` into AU with `AU_PER_PARSEC`.
-
-### The zoom limit
-
-```cpp
-static constexpr double MAX_DISTANCE = 1e10;  // AU: far enough to see the whole Milky Way
-```
-
-### Showing distances
-
-Every distance the interface shows goes through `formatDistance` in `Ui.cpp`: the status bar's "View ... across", how far the Sun has moved in the galaxy view, and the distances in tooltips.
-
-```cpp
-std::string formatDistance(double au) {
-    if (au >= AU_PER_KPC) return printf_string("%.2f kpc (%s)", au / AU_PER_KPC, lightYears(au).c_str());
-    if (au >= PARSEC_FROM_AU)
-        return printf_string("%.2f pc (%s)", au / units::AU_PER_PARSEC, lightYears(au).c_str());
-    if (au >= 1000.0) return printf_string("%.0f AU", au);
-    if (au >= 0.01) return printf_string("%.3f AU", au);
-    return printf_string("%.0f km", au * units::KM_PER_AU);
-}
-```
-
-The checks run from the biggest unit down, so the first one that fits wins. `lightYears` gives one decimal under 10 light-years and none above.
-
-### Code map
-
-| File | What's there |
-|---|---|
-| `engine/include/emma/Constants.hpp` | `SPEED_OF_LIGHT_KMS`, `AU_PER_PARSEC`, `AU_PER_LIGHT_YEAR` |
-| `engine/include/emma/Galaxy.hpp` | `R0_AU` from `units::AU_PER_PARSEC` |
-| `app/Camera.hpp` | `MAX_DISTANCE`, 10¹⁰ AU |
-| `app/Ui.cpp` | `formatDistance` and `lightYears`; the cursor readout in the status bar |
-| `tests/view_tests.cpp` | `camera_galactic_scale` |
-
-### Tests
-
-`camera_galactic_scale` checks three things, each against the mistake it would catch:
-
-1. Zoomed all the way out from the Sun, the Galactic center is in view. That fails if `MAX_DISTANCE` is too small.
-2. Projecting a grid point and picking it again lands within 10⁻⁵ of the distance at 10¹⁰ AU. That fails if any part of the camera's math breaks with huge numbers.
-3. Zoomed in to 0.01 AU around the Galactic center, the same round trip lands within 10⁻³ of the distance. At that zoom a pixel covers about 10⁻⁵ AU and doubles are 2.4 × 10⁻⁷ AU apart, so it should land within a small part of a pixel. The test prints both errors.
-
-`camera_zoom` checks that the distance stops at `MAX_DISTANCE`. It compares against the constant itself, so the limit can change without editing the test.
-
 ## Things to try
 
 1. Turn on the galaxy view and scroll out. Watch "View ... across" in the status bar switch from AU to parsecs at about half a parsec, then to kiloparsecs. Keep going until it reads about 48 kpc.
@@ -153,12 +96,6 @@ The checks run from the biggest unit down, so the first one that fits wins. `lig
 | Kiloparsec (kpc) | 1,000 pc, about 206 million AU |
 | Light-year (ly) | How far light goes in a Julian year, about 63,241 AU |
 | ulp | The gap between a double and the next one up: 1.1 to 2.2 × 10⁻¹⁶ of the value |
-
-### C++
-
-- A `constexpr` built from other `constexpr`s: `AU_PER_LIGHT_YEAR` is computed from four other constants. The compiler works out the product once, while compiling, so the program never multiplies it again.
-- A `static constexpr` limit in a test: `camera_zoom` compares against `Camera::MAX_DISTANCE` itself, not a copied number, so the limit can change without editing the test.
-- `printf` formats like `%.2f` and `%.0f` print a number with 2 or 0 digits after the decimal point. `%.0f` rounds to a whole number. `printf_string` in `Ui.cpp` is a small helper that does the same into a `std::string`.
 
 ## Sources
 

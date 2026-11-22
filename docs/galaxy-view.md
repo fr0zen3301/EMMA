@@ -1,6 +1,6 @@
 # The galaxy view
 
-This document explains how the solar system moves through the Milky Way and how EMMA shows it, the problems that shaped the galaxy view, and how I built it. Tick Galaxy view in the View tab: the picture turns so the grid becomes the plane of the Galaxy, the camera rides along with the Sun, and every planet's trail stretches out into a long helix behind it. A slider sets how fast the Sun moves, from 0 up to 300 km/s, with the real value, 247 km/s, one click away.
+This document explains how the solar system moves through the Milky Way and how EMMA shows it, and the problems that shaped the galaxy view. The code is in `personal/galaxy-view-code.md`. Tick Galaxy view in the View tab: the picture turns so the grid becomes the plane of the Galaxy, the camera rides along with the Sun, and every planet's trail stretches out into a long helix behind it. A slider sets how fast the Sun moves, from 0 up to 300 km/s, with the real value, 247 km/s, one click away.
 
 The whole feature rests on one line:
 
@@ -168,155 +168,6 @@ Problem: turning a click in the galaxy view back into a simulation position woul
 
 Decision: the galaxy view is for watching. Bodies are added in the normal view, and switching back is one click.
 
-## 3. How I built it
-
-### The scene frame
-
-`SceneFrame::place` in `app/SceneFrame.hpp` is the only function that goes from the simulation frame to the scene:
-
-```cpp
-emma::Vector3D place(const emma::Vector3D& p, double t) const {
-    if (!galactic) return p;
-    return emma::galaxy::fromEcliptic(p) + emma::galaxy::sunDisplacement(velocity, t);
-}
-```
-
-`main.cpp` updates the frame every frame:
-
-```cpp
-frame.galactic = state.galaxyView && sim.preset() == Preset::SolarSystem;
-frame.velocity = galaxy::sunVelocityKms().normalized() * (state.sunSpeedKms * units::KMS_TO_AU_PER_DAY);
-frame.now = sim.time();
-```
-
-### The rotation
-
-The first hop is a turn about x:
-
-```cpp
-inline Vector3D eclipticToEquatorial(const Vector3D& e) {
-    const double c = std::cos(OBLIQUITY), s = std::sin(OBLIQUITY);
-    return Vector3D(e.x, c * e.y - s * e.z, s * e.y + c * e.z);
-}
-```
-
-x is untouched, and y and z mix through cos ε and sin ε. JPL's "Approximate Positions of the Planets" page uses the same formula.
-
-The second is the Hipparcos table:
-
-```cpp
-constexpr double ICRS_TO_GALACTIC[3][3] = {
-    {-0.0548755604, -0.8734370902, -0.4838350155},
-    {+0.4941094279, -0.4448296300, +0.7469822445},
-    {-0.8676661490, -0.1980763734, +0.4559837762},
-};
-```
-
-`eclipticToGalactic()` multiplies the two together and straightens the result, once, on the first call:
-
-```cpp
-inline const Rotation& eclipticToGalactic() {
-    static const Rotation rotation = [] {
-        const double c = std::cos(OBLIQUITY), s = std::sin(OBLIQUITY);
-        Vector3D row[3];
-        for (int i = 0; i < 3; ++i) {
-            const double a = ICRS_TO_GALACTIC[i][0], b = ICRS_TO_GALACTIC[i][1], d = ICRS_TO_GALACTIC[i][2];
-            row[i] = Vector3D(a, b * c + d * s, -b * s + d * c);
-        }
-        const Vector3D z = row[2].normalized();
-        const Vector3D x = (row[0] - z * row[0].dot(z)).normalized();
-        const Vector3D axes[3] = {x, z.cross(x), z};
-        ...
-    }();
-    return rotation;
-}
-```
-
-The loop turns each row of the table into ecliptic coordinates. Then `z` is the pole row scaled to length 1, `x` is the first row minus its part along `z`, scaled, and the middle axis is `z.cross(x)`.
-
-`Rotation::apply` uses the matrix's rows and `applyInverse` its columns, so `toEcliptic` is as cheap as `fromEcliptic`.
-
-### The Sun's circle
-
-```cpp
-inline Vector3D sunDisplacement(const Vector3D& v, double t) {
-    const double angle = v.y * t / R0_AU;
-    const double half = std::sin(0.5 * angle);
-    return Vector3D(2.0 * R0_AU * half * half + v.x * t, R0_AU * std::sin(angle), v.z * t);
-}
-```
-
-R₀ (1 − cos θ) is written as 2 R₀ sin²(θ/2). The two are equal, but for the tiny angles here cos θ is so close to 1 that subtracting it would throw away about half of a double's digits. The sine form keeps them all. `sunVelocityAt` turns the velocity through the same angle, and `SceneFrame::heading()` uses it for the dashed arrow showing which way the solar system is heading.
-
-### Trails with times
-
-```cpp
-struct TrailPoint {
-    Vector3D position;
-    double time;  // days since time 0
-};
-```
-
-`World::recordTrails()` stores `TrailPoint{b.position, time}`, and `Renderer::drawTrails` places each point with `frame.place(point.position, point.time)`.
-
-### The stars
-
-```cpp
-struct Star {
-    emma::Vector3D galactic;
-    emma::Vector3D ecliptic;
-    sf::Color color;
-    float size;
-};
-```
-
-Each frame, `drawStarfield` picks `frame.galactic ? star.galactic : star.ecliptic`, so the stars never get turned while drawing. A fixed random seed, 1337, gives the same sky every run.
-
-### Switching the camera
-
-When the galaxy view turns on, `main.cpp` sets Follow to the Sun and calls `camera.setAngles(90°, 25°)`. A yaw of 90° points the camera's right axis along Galactic +y, the Galaxy's rotation. When it turns off, Follow clears and the view fits the system again. Clicks only add bodies when `frame.galactic` is false.
-
-### One frame
-
-```
-clock.run(sim)                                    physics, around the barycenter, unchanged
-frame.galactic = galaxy view ticked and the preset is the solar system
-frame.velocity = the measured direction × the slider's speed
-frame.now      = sim.time()
-if the view just switched: follow the Sun and turn the camera (or fit, going back)
-camera.target  = frame.place(Sun's position)        follow
-draw stars       with star.galactic or star.ecliptic
-draw grid        in scene coordinates
-draw trails      frame.place(point.position, point.time)
-draw bodies      frame.place(body.position)          at time now
-draw heading     dashed arrow from frame.place(barycenter) along frame.heading()
-```
-
-### Code map
-
-| File | What's there |
-|---|---|
-| `engine/include/emma/Galaxy.hpp` | `OBLIQUITY`, `ICRS_TO_GALACTIC`, `R0_KPC`, `R0_AU`, `ORBIT_SPEED_KMS`, `U_SUN_KMS`, `W_SUN_KMS`; `Rotation`; `eclipticToEquatorial`, `equatorialToEcliptic`, `eclipticToGalactic()`, `fromEcliptic`, `toEcliptic`, `sunVelocityKms()`, `sunDisplacement`, `sunVelocityAt` |
-| `engine/include/emma/Body.hpp` | `TrailPoint`; `trail` is a `std::deque<TrailPoint>` |
-| `engine/src/World.cpp` | `recordTrails()` stores the time with each point |
-| `app/SceneFrame.hpp` | `galactic`, `velocity`, `now`; `place`; `heading` |
-| `app/Camera.hpp` | `setAngles(yaw, pitch)` |
-| `app/Renderer.hpp/.cpp` | stars in both frames and the Milky Way band; drawing through the frame; `drawRay` for the heading arrow |
-| `app/Ui.hpp/.cpp` | Galaxy view, the Sun's speed and Real in the View tab; how far the Sun has moved; `drawTag`; no cursor readout in the galaxy view |
-| `app/main.cpp` | builds the frame every frame, switches the camera, follows through `frame.place`, adds bodies only in the normal view, draws the heading |
-
-### Tests
-
-`galactic_frame` checks five things, each against the mistake it would catch:
-
-1. The Hipparcos table is a rotation to 10⁻⁹, and the matrix EMMA uses is one to 10⁻¹⁴. The first catches a typo in any of the table's 9 numbers, which straightening would otherwise hide. The second checks the straightening.
-2. The north Galactic pole lands on (0, 0, 1). The test starts from its defining position, RA 192.85948°, Dec 27.12825°, and takes it through both hops. That catches a wrong obliquity, swapped hops, or the transpose used by mistake.
-3. The north ecliptic pole lands at l = 96.38°, b = 29.81°. That's the sharpest check on the obliquity's sign: flipped, the pole would land near b = 19.9°.
-4. There and back returns the same point to 10⁻¹², so `toEcliptic` really is the inverse.
-5. The Sun heads about 60.6° out of the ecliptic, which guards the velocity's parts and their order.
-
-`trail_smoothness` checks that trail times keep increasing and never run past the clock. `sun_path` in `view_tests` checks the circle: after a year the path is still within 10⁻⁵ AU of a straight line, after 10,000 years it has bent about 80 AU toward the Galactic center, a quarter of the way round the Sun is R₀ from the center and heading the right way, and the heading matches the path.
-
 ## Things to try
 
 1. Turn on the galaxy view at the real speed and set time to 10 years/s. Zoom out to a few hundred AU, and Neptune's helix appears. Zoom out further to see the whole bundle.
@@ -352,19 +203,6 @@ draw heading     dashed arrow from frame.place(barycenter) along frame.heading()
 | Transpose | The matrix flipped across its diagonal. For a rotation it's also the inverse |
 | Dot product as projection | a · b, with b one unit long, is how far a reaches along b. A matrix times a vector is three dot products, one per row |
 | Gram-Schmidt | Making a set of directions exactly unit length and at right angles, one at a time |
-
-### C++
-
-- `namespace emma::galaxy` is a namespace inside a namespace, written in one line (C++17). Everything in `Galaxy.hpp` is `emma::galaxy::something`.
-- `constexpr` values, like the Hipparcos table and the Sun's speeds, are fixed while compiling, so the compiler can bake them into the program.
-- An `inline` function in a header can be included by many `.cpp` files without the linker complaining that it's "defined twice". `Galaxy.hpp` is all `inline` functions, so it has no `.cpp` of its own.
-- A function-local `static`, like the rotation inside `eclipticToGalactic()`, is built the first time the function runs and reused after that. Since C++11 that first build is thread-safe.
-- `[] { ... }()` is a lambda that's called right away. It lets a `const` value be computed with loops or branches, right where it's declared.
-- A lambda's capture list says what it may use from around it: `[&]` uses the surrounding variables by reference, `[n]` copies one variable, and `[this]` lets a lambda inside a member function use the object's members.
-- Aggregate initialization fills a plain `struct` in field order: `TrailPoint{b.position, time}`. `Rotation r{}` fills it with zeros.
-- `std::deque` is a sequence with fast adds and removals at both ends. That's why a trail can drop its oldest point cheaply when it adds a new one.
-- `std::mt19937` is a random number engine, and `std::normal_distribution` and `std::uniform_real_distribution` shape its numbers into a bell curve or an even spread. The fixed seed, 1337, gives the same sky every run.
-- The ternary operator, `frame.galactic ? star.galactic : star.ecliptic`, picks one of two values inside an expression: the first if the condition is true, the second if not.
 
 ## Sources
 

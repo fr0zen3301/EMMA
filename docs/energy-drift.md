@@ -1,6 +1,6 @@
 # Energy drift: how EMMA checks its own accuracy
 
-This document explains how EMMA can tell how accurate it is without knowing the right answer, the problems that shaped how it measures that, and how I built it. In real gravity a system's total energy never changes, so EMMA adds up the energy of all its bodies and watches how far that total moves as the simulation runs. Any change is a mistake the integrator made, and the size of the change shows how big the mistakes are. That change, as a fraction of the starting energy, is the energy drift.
+This document explains how EMMA can tell how accurate it is without knowing the right answer, and the problems that shaped how it measures that. The code is in `personal/energy-drift-code.md`. In real gravity a system's total energy never changes, so EMMA adds up the energy of all its bodies and watches how far that total moves as the simulation runs. Any change is a mistake the integrator made, and the size of the change shows how big the mistakes are. That change, as a fraction of the starting energy, is the energy drift.
 
 | Ten years of the solar system | Verlet | IAS15 |
 |---|---|---|
@@ -124,86 +124,6 @@ Decision: start from a new baseline whenever bodies are added, merged or loaded,
 Problem: numbers like `+1.2e-09` are hard to judge quickly.
 
 Decision: color them. Green below 10⁻⁶, plain up to 10⁻³, and orange above that.
-
-## 3. How I built it
-
-### The energy
-
-`Simulation::totalEnergy()` adds the two parts:
-
-```cpp
-return world.kineticEnergy() + gravity.potentialEnergy(world.bodies);
-```
-
-`World::kineticEnergy()` sums ½ m v²:
-
-```cpp
-double kinetic = 0.0;
-for (const Body& b : bodies) kinetic += 0.5 * b.mass * b.velocity.lengthSquared();
-return kinetic;
-```
-
-`Gravity::potentialEnergy()` sums over every pair, with the softening and the relativity term:
-
-```cpp
-const double r2 = (bodies[j].position - bodies[i].position).lengthSquared() + eps2;
-const double mi = bodies[i].mass, mj = bodies[j].mass;
-potential -= units::G * mi * mj / std::sqrt(r2);
-if (gr != 0.0 && (everyPair || marks[i] || marks[j])) potential -= gr * mi * mj * (mi + mj) / r2;
-```
-
-`World::angularMomentum()` sums m (r × v) about the origin:
-
-```cpp
-Vector3D l;
-for (const Body& b : bodies) l += b.position.cross(b.velocity) * b.mass;
-return l;
-```
-
-`lengthSquared()` is the dot product of a vector with itself, |v|², which saves a square root where the length itself isn't needed.
-
-### The readout
-
-`main.cpp` checks the totals four times a second:
-
-```cpp
-energyTimer += frameDt;
-if (energyTimer >= ENERGY_REFRESH) {
-    energyTimer = 0.f;
-    const double energy = sim.totalEnergy();
-    const Vector3D momentum = sim.angularMomentum();
-    if (sim.changeCount() != baselineChange) {  // bodies changed: start a new baseline
-        baselineChange = sim.changeCount();
-        baseEnergy = energy;
-        baseMomentum = momentum;
-        driftHistory.clear();
-    }
-    energyDrift = baseEnergy != 0.0 ? (energy - baseEnergy) / std::abs(baseEnergy) : 0.0;
-    ...
-}
-```
-
-`changeCount()` goes up whenever bodies are added, merged, loaded or cleared, so comparing it with the count at the last baseline tells `main.cpp` when to start again. Switching integrators or changing relativity sets `baselineChange` to a value the count can never have, `~0ull`, which forces a new baseline the same way. `~0ull` is zero with every bit flipped: the largest number an `unsigned long long` can hold.
-
-The Physics tab shows both drifts with a sign, colored by `driftColor`:
-
-```cpp
-ImVec4 driftColor(double drift) {
-    const double a = std::abs(drift);
-    if (a < 1e-6) return GOOD;
-    if (a < 1e-3) return ImGui::GetStyleColorVec4(ImGuiCol_Text);
-    return WARN;
-}
-```
-
-### Tests
-
-1. `conservation`: ten years of the solar system with Verlet. The energy, checked every 100 steps, never drifts by more than 10⁻⁶, the angular momentum by no more than 10⁻⁹, no step needs splitting, and no bodies merge.
-2. `ias15_conservation`: the same ten years with IAS15. Both drifts stay below 10⁻¹⁰.
-3. `close_pass`: the two planets of the close pass with Verlet. The pair's orbital energy changes by less than 1%, and the steps do split.
-4. `ias15_close_pass`: the same pass with IAS15, to within 10⁻⁷.
-
-Each prints its numbers, so you can see the real values next to the limits.
 
 ## Things to try
 

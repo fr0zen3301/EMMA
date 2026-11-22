@@ -1,13 +1,11 @@
 # The 3D camera
 
-This document explains how a 3D camera turns positions in space into pixels on the screen, and pixels back into positions so a click can land somewhere, the problems that shaped EMMA's camera, and how I built it. Everything the camera does comes down to two directions:
+This document explains how a 3D camera turns positions in space into pixels on the screen, and pixels back into positions so a click can land somewhere, and the problems that shaped EMMA's camera. The code is in `personal/3d-camera-code.md`. Everything the camera does comes down to two directions:
 
 ```
 point → pixel   (projection)   to draw anything
 pixel → point   (picking)      to know what the mouse is over
 ```
-
-Most of the code is in `app/Camera.hpp`.
 
 ## 1. The camera: what it is and why we need it
 
@@ -184,181 +182,6 @@ Problem: fixed grid spacing would be a solid mesh zoomed out and invisible zoome
 
 Decision: the spacing is about a fifth of the viewing distance, rounded up to a tidy number such as 0.01, 0.02, 0.05 or 0.1 AU, so the lines land on readable values. 41 lines run each way, centered on the target. Each line is drawn as short segments so each point can have its own transparency, and the grid fades out toward its edges instead of ending in a hard square. `spacetime-grid.md` explains how the grid can bend.
 
-## 3. How I built it
-
-### The axes
-
-```cpp
-void aim() {
-    const double cy = std::cos(yawAngle), sy = std::sin(yawAngle);
-    const double cp = std::cos(pitchAngle), sp = std::sin(pitchAngle);
-    right = emma::Vector3D(cy, sy, 0.0);
-    up = emma::Vector3D(-sy * sp, cy * sp, cp);
-    forward = emma::Vector3D(-sy * cp, cy * cp, -sp);
-}
-```
-
-Put in yaw 0° and pitch 90°, cos 90° = 0 and sin 90° = 1, and you get right = (1, 0, 0), up = (0, 1, 0), forward = (0, 0, −1): the top view.
-
-`aim()` only runs when the view turns, through `orbit` and `setAngles`. Drawing then sends thousands of trail points through the same three axes each frame, so I keep them instead of working them out from sines and cosines every time. That's also why `Camera` is a class with yaw and pitch private: they can only change through functions that call `aim()`.
-
-### Projection
-
-```cpp
-emma::Vector3D toCamera(const emma::Vector3D& w) const {
-    const emma::Vector3D d = (w - target) + forward * distance;
-    return emma::Vector3D(d.dot(right), d.dot(up), d.dot(forward));
-}
-
-sf::Vector2f project(const emma::Vector3D& c) const {
-    const sf::Vector2f m = middle();
-    const double s = focal() / c.z;
-    return sf::Vector2f(static_cast<float>(m.x + c.x * s), static_cast<float>(m.y - c.y * s));
-}
-```
-
-The eye sits at `target − forward · distance`, so `(w − target) + forward · distance` is the arrow from the eye to the point. In `project`, `m.x +` moves the result to the middle of the view, since pixels count from the top-left corner, and `m.y −` flips y, because pixel y grows downward.
-
-```cpp
-static constexpr double TAN_HALF_FOV = 0.41421356237309515;  // a 45 degree field of view
-double focal() const { return 0.5 * viewport.size.y / TAN_HALF_FOV; }  // pixels
-double pxPerAU() const { return focal() / distance; }                  // at the target
-```
-
-`toScreen` does both steps and returns `std::optional<sf::Vector2f>`, empty when the point is behind the near plane, so callers have to check.
-
-### The stars
-
-```cpp
-std::optional<sf::Vector2f> toScreenDirection(const emma::Vector3D& d) const {
-    const emma::Vector3D c(d.dot(right), d.dot(up), d.dot(forward));
-    if (c.z <= 0.5) return std::nullopt;
-    return project(c);
-}
-```
-
-`c.z` is the cosine of the angle from the middle of the view, and cos 60° = 0.5.
-
-### Clipping
-
-```cpp
-bool clip(emma::Vector3D& a, emma::Vector3D& b) const {
-    const double near = NEAR * distance;
-    if (a.z <= near && b.z <= near) return false;
-    if (a.z < near) a = a + (b - a) * ((near - a.z) / (b.z - a.z));
-    else if (b.z < near) b = b + (a - b) * ((near - b.z) / (a.z - b.z));
-    return true;
-}
-```
-
-Every line EMMA draws, trails, the dashed preview, the grid and the galaxy view's heading arrow, goes through one function in the renderer, so clipping happens in one place:
-
-```cpp
-void Renderer::addSegment(const Camera& camera, Vector3D a, Vector3D b, sf::Color ca, sf::Color cb) {
-    if (!camera.clip(a, b)) return;
-    lines.append(sf::Vertex{camera.project(a), ca});
-    lines.append(sf::Vertex{camera.project(b), cb});
-}
-```
-
-### Picking
-
-```cpp
-std::optional<emma::Vector3D> pick(sf::Vector2f s, double planeZ) const {
-    const sf::Vector2f m = middle();
-    const double f = focal();
-    const emma::Vector3D ray = forward + right * ((s.x - m.x) / f) - up * ((s.y - m.y) / f);
-    const emma::Vector3D eye = forward * -distance;  // relative to the target
-    if (ray.z == 0.0) return std::nullopt;
-    const double t = (planeZ - target.z - eye.z) / ray.z;
-    if (t <= 0.0 || t > MAX_PICK * distance) return std::nullopt;
-    return target + (eye + ray * t);
-}
-```
-
-`pick(s)` calls it with `planeZ = target.z`, the grid. Placing a body, the launch direction, zooming toward the cursor, panning and the status bar's "Cursor x, y" all use it.
-
-### Zoom and pan
-
-```cpp
-void zoomAt(sf::Vector2f screenPoint, double factor) {
-    const std::optional<emma::Vector3D> before = pick(screenPoint);
-    zoom(factor);
-    const std::optional<emma::Vector3D> after = pick(screenPoint);
-    if (before && after && (*before - target).magnitude() < 20.0 * distance) target += *before - *after;
-}
-```
-
-`zoom` divides the distance by the factor and clamps it between `MIN_DISTANCE` and `MAX_DISTANCE`. `main.cpp` keeps a zoom speed: each wheel notch adds to it, it shrinks by 15% a frame, and each frame divides the distance by (1 / 0.9) raised to that speed.
-
-`pan` picks the grid point under both mouse positions and moves the target by the difference, unless that would jump more than twice the distance. Then it moves `distance / focal()` AU per pixel along `right` and a level "ahead" direction.
-
-### The glide
-
-```cpp
-const double k = std::min(1.0, static_cast<double>(glideTime / GLIDE_SECONDS));
-camera.target = *glideFrom + (p - *glideFrom) * (k * k * (3.0 - 2.0 * k));
-```
-
-k²(3 − 2k) is smoothstep: it starts and ends with zero speed. `p` is the body's position in the current frame.
-
-### Bodies
-
-`Renderer::drawBodies` works in three passes:
-
-1. Project every body, keep its depth, and size its marker with `screenRadius(mass, radius, f / depth)`: its true size once you're close enough, otherwise a marker that grows with the logarithm of its mass.
-2. Sort by mass and hide bodies inside the markers of the 32 heaviest before them.
-3. Sort what's left by depth, farthest first, and draw.
-
-`ui::bodyAt` applies the same hiding rule for picking.
-
-### The grid
-
-```cpp
-const double step = niceStep(camera.distance / 5.0);  // 1, 2 or 5 × a power of ten
-```
-
-`niceStep` finds the power of ten below the raw value with `floor(log10(raw))` and tries 1, 2 and 5 times it.
-
-### One frame
-
-```
-handle input
-    right-drag            → camera.orbit(dyaw, dpitch)     → aim() rebuilds the axes
-    Shift/middle-drag     → camera.pan(old, new)           → grab the grid
-    scroll                → camera.zoomAt(mouse, factor)   (or zoom() while following)
-    left click / drag     → pick() the grid point, add a body there
-step the physics
-follow                    → camera.target = the followed body's position
-draw
-    stars                 → toScreenDirection(direction)
-    grid                  → points on z = target.z → toCamera → addSegment
-    trails, preview       → toCamera → addSegment (clip, then project)
-    bodies                → toCamera → depth, size → hide moons → sort far to near → draw
-    labels, tooltip       → toScreen (skip if behind)
-```
-
-### Code map
-
-| File | What's there |
-|---|---|
-| `app/Camera.hpp` | `class Camera`: `target`, `distance`, private yaw and pitch with cached `right`, `up`, `forward`; `toCamera`, `project`, `toScreen`, `toScreenDirection`, `inFront`, `clip`, `pxPerAU`, `pxPerAUAt`, `pick`, `zoom`, `zoomAt`, `pan`, `orbit`, `setAngles`, `topView`, `fit` |
-| `app/Renderer.hpp/.cpp` | stars as directions; `addSegment` with clipping; `drawGrid`; bodies sorted by depth with their own sizes |
-| `app/main.cpp` | turning, panning and zooming; placing and launching with `pick`; the projected launch arrow; following and the glide |
-| `app/Ui.hpp/.cpp` | Follow, Fit view, Top view and the Grid switch in the View tab; the status bar's width and cursor; labels and tooltips that skip bodies behind the camera; `bodyAt` |
-
-### Tests
-
-The camera's tests are in `tests/view_tests.cpp`, a test program of its own. It needs SFML's `sf::Vector2f` and `sf::FloatRect`, which are header-only, so `physics_tests` still links only the engine, and nothing opens a window.
-
-1. `camera_round_trip`: projecting a grid point and picking it again lands within 10⁻⁵ of the viewing distance, at many yaws and pitches.
-2. `camera_clip`: clipping leaves a line in front untouched, cuts a crossing line exactly at the near plane and on its original line, and drops a line that's entirely behind.
-3. `camera_zoom`: zooming in and out keeps the grid point under the cursor in place, and the distance stops at its limits.
-4. `camera_pan`: the grabbed grid point follows the cursor, and near the horizon panning slides by the drag at the grid's height.
-5. `camera_pick_misses`: picking fails edge-on, above the horizon, and past the pick limit, and works halfway down.
-6. `camera_fit`: Fit view centers on the origin and fits the radius into the short side.
-7. `camera_galactic_scale`: zoomed all the way out the Galactic center is in view, and picking still works zoomed in close to it.
-
 ## Things to try
 
 1. From the top view, right-drag upward. The orbits turn into ellipses, and Mercury's sits visibly tilted against the others. Press T to come back.
@@ -369,8 +192,6 @@ The camera's tests are in `tests/view_tests.cpp`, a test program of its own. It 
 6. Zoomed out on the solar system, put the cursor on Jupiter and scroll in. The view glides to Jupiter, follows it, and stops just outside its cloud tops.
 
 ## Glossary
-
-### Graphics and math
 
 | Term | Meaning |
 |---|---|
@@ -392,19 +213,3 @@ The camera's tests are in `tests/view_tests.cpp`, a test program of its own. It 
 | Gimbal problem | Two rotation axes lining up so that a direction becomes undefined |
 | Exponential zoom | Multiplying the distance by a factor per step instead of adding a fixed amount |
 | Smoothstep | k²(3 − 2k): a 0-to-1 curve that starts and ends with zero speed |
-
-### C++
-
-- `class` and `struct` are the same thing, except a class's members are private unless marked `public`. The camera is a `class` so its yaw and pitch can only change through `orbit` and `setAngles`, which always call `aim()`.
-- A `static constexpr` member is a constant that belongs to the class and is fixed while compiling, such as `NEAR` and `TAN_HALF_FOV`. You write it as `Camera::NEAR`, without needing a camera.
-- A `const` member function, like `double focal() const`, promises not to change the object, so it can be called on a `const Camera&`. The renderer only gets a `const Camera&`, so it can draw with the camera but can't move it.
-- `std::optional<T>` means "a T, or nothing". `toScreen` returns an empty one, `std::nullopt`, for a point behind the eye, and `pick` for a pick that misses. The caller has to unwrap the value to use it, so it can't forget to check.
-- `*opt` and `opt->x` get the value inside an optional, the same way they would through a pointer.
-- A declaration in a condition, `if (const std::optional<Vector3D> at = camera.pick(p)) { ... *at ... }`, declares, tests and uses in one line. An optional counts as true when it holds a value, and `at` only exists inside the `if`.
-- `std::clamp(v, lo, hi)` keeps v within a range. It holds the pitch between −90° and 90° and the distance between its limits.
-- `std::remainder(a, b)` wraps an angle into −b/2 to b/2. It keeps the yaw between −180° and 180°.
-- `std::iota` fills a list with 0, 1, 2, and so on. `drawBodies` fills a list of indices that way, then sorts the indices by mass or by depth with `std::sort`, without moving the bodies themselves.
-- A lambda is a small function written in place, like the comparison passed to `std::sort`. Its capture list says what it may use from around it: `[this]` lets it read the renderer's own `depth` list, and `[&bodies]` lets it read the bodies.
-- `std::find_if` returns the first element that passes a test. `main.cpp` uses it to find the body whose name matches the one being followed.
-- `sf::Keyboard::isKeyPressed` checks a key at that moment. EMMA checks Shift as the right button goes down, to choose between turning and panning.
-- `std::vector<char>` is used instead of `std::vector<bool>`, because the standard library packs `vector<bool>` into bits. Its elements aren't real `bool`s, which makes it slower and awkward to use.
