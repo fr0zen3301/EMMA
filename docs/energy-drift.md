@@ -61,7 +61,7 @@ Verlet is symplectic: its corner-cutting errors don't pile up, they cancel out o
 
 IAS15 samples the force at 8 moments across each piece and fits a smooth curve through them, so it follows the real curve of the acceleration (`ias15.md`). It's 15th order: halving the piece length divides its error by 2¹⁵, about 33,000. With 0.1-day pieces, the mistakes of the method itself are far smaller than a double can store. All that's left is rounding: 36,500 steps, each rounding in the 16th digit, add up to about 10⁻¹⁴. IAS15 is as accurate as the computer's arithmetic allows, which is called machine precision.
 
-IAS15 isn't symplectic, so its tiny error slowly creeps upward instead of wobbling. At the rate it grew over these ten years, it would take about 14 million simulated years to reach the size of Verlet's wobble.so what
+IAS15 isn't symplectic, so its tiny error slowly creeps upward instead of wobbling. At the rate it grew over these ten years, it would take about 14 million simulated years to reach the size of Verlet's wobble.
 
 ![Energy drift over time: Verlet stays below 2.61 × 10⁻⁸, IAS15 creeps up from 1.85 × 10⁻¹⁴ and would reach it after about 14 million years](energy-drift.svg)
 
