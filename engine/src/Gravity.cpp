@@ -1,5 +1,6 @@
 #include "emma/Gravity.hpp"
 #include "emma/Constants.hpp"
+#include "emma/GravitationalWaves.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -24,44 +25,59 @@ void Gravity::accelerate(std::vector<Body>& bodies) {
     const double eps2 = SOFTENING * SOFTENING;
     const double gr = relativity * RELATIVITY_PULL;
 
+    // The waves' pull on a pair, split so the pair's momentum doesn't change
+    auto waves = [this](Body& a, Body& b, double soft2) {
+        const double total = a.mass + b.mass;
+        if (radiation == 0.0 || total <= 0.0) return;
+        const Vector3D pull =
+            gw::radiationPull(a.position - b.position, a.velocity - b.velocity, a.mass, b.mass, soft2) * radiation;
+        a.acceleration += pull * (b.mass / total);
+        b.acceleration -= pull * (a.mass / total);
+    };
+
     if (n <= DIRECT_LIMIT) {
-        // Each pair pulls on both bodies equally (Newton's third law)
+        // Each pair pulls on both bodies equally (Newton's third law), softened by its own length
         for (Body& b : bodies) b.acceleration = Vector3D();
         for (std::size_t i = 0; i < n; ++i) {
             for (std::size_t j = i + 1; j < n; ++j) {
                 const Vector3D d = bodies[j].position - bodies[i].position;
-                const double r2 = d.lengthSquared() + eps2;
+                const double soft2 = softening2(bodies[i], bodies[j]);
+                const double r2 = d.lengthSquared() + soft2;
                 double s = units::G / (r2 * std::sqrt(r2));
                 if (gr != 0.0) s += gr * (bodies[i].mass + bodies[j].mass) / (r2 * r2);
                 bodies[i].acceleration += d * (s * bodies[j].mass);
                 bodies[j].acceleration -= d * (s * bodies[i].mass);
+                waves(bodies[i], bodies[j], soft2);
             }
         }
         return;
     }
 
+    // The tree keeps one softening for every pair
     tree.build(bodies);
     for (std::size_t i = 0; i < n; ++i) bodies[i].acceleration = tree.acceleration(i, THETA, eps2);
-    if (gr == 0.0) return;
+    if (gr == 0.0 && radiation == 0.0) return;
 
-    // Add the relativity pull for pairs that include a heavy body, counting each pair once
+    // Add the relativity pull and the waves for pairs that include a heavy body, counting each pair once
     markHosts(bodies, hosts);
     for (std::size_t h = 0; h < n; ++h) {
         if (!hosts[h]) continue;
         for (std::size_t i = 0; i < n; ++i) {
             if (i == h || (hosts[i] && i < h)) continue;
-            const Vector3D d = bodies[i].position - bodies[h].position;
-            const double r2 = d.lengthSquared() + eps2;
-            const double s = gr * (bodies[h].mass + bodies[i].mass) / (r2 * r2);
-            bodies[h].acceleration += d * (s * bodies[i].mass);
-            bodies[i].acceleration -= d * (s * bodies[h].mass);
+            if (gr != 0.0) {
+                const Vector3D d = bodies[i].position - bodies[h].position;
+                const double r2 = d.lengthSquared() + eps2;
+                const double s = gr * (bodies[h].mass + bodies[i].mass) / (r2 * r2);
+                bodies[h].acceleration += d * (s * bodies[i].mass);
+                bodies[i].acceleration -= d * (s * bodies[h].mass);
+            }
+            waves(bodies[h], bodies[i], eps2);
         }
     }
 }
 
 double Gravity::potentialEnergy(const std::vector<Body>& bodies) const {
     const std::size_t n = bodies.size();
-    const double eps2 = SOFTENING * SOFTENING;
     // The relativity term's energy uses half the pull's constant
     const double gr = 0.5 * relativity * RELATIVITY_PULL;
     std::vector<char> marks;
@@ -71,13 +87,49 @@ double Gravity::potentialEnergy(const std::vector<Body>& bodies) const {
     double potential = 0.0;
     for (std::size_t i = 0; i < n; ++i) {
         for (std::size_t j = i + 1; j < n; ++j) {
-            const double r2 = (bodies[j].position - bodies[i].position).lengthSquared() + eps2;
+            // The same softening as the forces: each pair its own, or one for all with the tree
+            const double soft2 = everyPair ? softening2(bodies[i], bodies[j]) : SOFTENING * SOFTENING;
+            const double r2 = (bodies[j].position - bodies[i].position).lengthSquared() + soft2;
             const double mi = bodies[i].mass, mj = bodies[j].mass;
             potential -= units::G * mi * mj / std::sqrt(r2);
             if (gr != 0.0 && (everyPair || marks[i] || marks[j])) potential -= gr * mi * mj * (mi + mj) / r2;
         }
     }
     return potential;
+}
+
+double Gravity::wavePower(const std::vector<Body>& bodies) const {
+    if (radiation == 0.0) return 0.0;
+    const std::size_t n = bodies.size();
+
+    // The energy a pair loses each day: the waves' pull on its reduced mass, against its velocity
+    auto loss = [this](const Body& a, const Body& b, double soft2) {
+        const double total = a.mass + b.mass;
+        if (total <= 0.0) return 0.0;
+        const Vector3D v = a.velocity - b.velocity;
+        const Vector3D pull = gw::radiationPull(a.position - b.position, v, a.mass, b.mass, soft2) * radiation;
+        return -(a.mass * b.mass / total) * pull.dot(v);
+    };
+
+    double power = 0.0;
+    if (n <= DIRECT_LIMIT) {
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = i + 1; j < n; ++j) power += loss(bodies[i], bodies[j], softening2(bodies[i], bodies[j]));
+        return power;
+    }
+
+    // With the tree, the same pairs the forces use: those that include a heavy body
+    std::vector<char> marks;
+    markHosts(bodies, marks);
+    const double eps2 = SOFTENING * SOFTENING;
+    for (std::size_t h = 0; h < n; ++h) {
+        if (!marks[h]) continue;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (i == h || (marks[i] && i < h)) continue;
+            power += loss(bodies[h], bodies[i], eps2);
+        }
+    }
+    return power;
 }
 
 } // namespace emma

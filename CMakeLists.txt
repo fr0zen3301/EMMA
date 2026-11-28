@@ -100,7 +100,8 @@ foreach(test calendar horizons_parse horizons_reply j2000_start earth_year conse
              galactic_frame black_hole_radius black_hole_shadow black_hole_photon_sphere black_hole_bending
              black_hole_doppler body_spin black_hole_horizon black_hole_swallow neutron_star_body
              neutron_star_grows neutron_star_collapse neutron_star_apparent_radius mercury_precession
-             s2_precession)
+             s2_precession pair_softening circular_pair peters_inspiral gw170817_band neutron_star_field_lines
+             neutron_star_merger)
     add_test(NAME ${test} COMMAND physics_tests ${test})
 endforeach()
 
@@ -109,6 +110,6 @@ add_executable(view_tests tests/view_tests.cpp)
 target_include_directories(view_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(view_tests PRIVATE emma_core SFML::Graphics)
 foreach(test camera_round_trip camera_clip camera_zoom camera_pan camera_pick_misses camera_fit
-             camera_galactic_scale sun_path sheet_clocks sheet_ball sheet_falling)
+             camera_galactic_scale sun_path sheet_clocks sheet_ball sheet_falling sheet_center_clock)
     add_test(NAME ${test} COMMAND view_tests ${test})
 endforeach()

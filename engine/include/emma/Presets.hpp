@@ -8,8 +8,8 @@
 
 namespace emma {
 
-// Listed in the sidebar in this order
-enum class Preset { SolarSystem = 0, AlphaCentauri = 1, GalacticCenter = 2, Empty = 3 };
+// Listed in the sidebar in this order. The list of names in Ui.cpp must follow it
+enum class Preset { SolarSystem = 0, AlphaCentauri = 1, GalacticCenter = 2, NeutronStarMerger = 3, Empty = 4 };
 
 // The solar system's bodies: Sun, Mercury, Venus, Earth, Moon, Mars, Jupiter, Saturn,
 // Uranus, Neptune
@@ -33,7 +33,19 @@ struct Scenario {
     double timeScale = 30.0;         // simulated days per real second
 };
 
-// Builds a preset. The solar system uses the snapshot if there is one, else average orbits
-Scenario makeScenario(Preset preset, const SolarSnapshot* snapshot = nullptr);
+// Two bodies on a circular orbit round their center of mass, in the xy plane, turning
+// counterclockwise seen from above like the planets. relativity is Gravity's factor: the
+// relativity term pulls harder, so a circular orbit needs more speed
+struct CircularPair {
+    CircularPair(double mass1, double mass2, double separation, double relativity);
+
+    double speed;  // AU per day: how fast the two move relative to each other
+    Vector3D position1, velocity1;
+    Vector3D position2, velocity2;
+};
+
+// Builds a preset. The solar system uses the snapshot if there is one, else average orbits.
+// relativity is Gravity's factor, for presets that start bodies on circular orbits
+Scenario makeScenario(Preset preset, const SolarSnapshot* snapshot = nullptr, double relativity = 1.0);
 
 }

@@ -8,6 +8,8 @@
 #include "emma/Clock.hpp"
 #include "emma/Constants.hpp"
 #include "emma/Galaxy.hpp"
+#include "emma/GravitationalWaves.hpp"
+#include "emma/Gravity.hpp"
 #include "emma/Horizons.hpp"
 #include "emma/IAS15Integrator.hpp"
 #include "emma/NeutronStar.hpp"
@@ -942,6 +944,180 @@ void testBodySpin() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Neutron star mergers: softening, the starting orbit, and gravitational waves
+
+// How far apart the merger scene's two stars are
+double pairSeparation(const Simulation& sim) {
+    const auto& bodies = sim.getBodies();
+    return (bodies[1].position - bodies[0].position).magnitude();
+}
+
+void testPairSoftening() {
+    // Two neutron stars are softened by 1% of 24 km. A pair with a planet in it, or with no
+    // radii at all, keeps the full 15 km
+    const Body star = Body::neutronStar("", "", neutronstar::TYPICAL_MASS, Vector3D(), Vector3D());
+    const Body planet(units::EARTH_MASS, Vector3D(), Vector3D());
+    const double stars = std::sqrt(Gravity::softening2(star, star)) * units::KM_PER_AU;
+    const double withPlanet = std::sqrt(Gravity::softening2(star, planet)) * units::KM_PER_AU;
+    const double none = std::sqrt(Gravity::softening2(0.0, 0.0)) * units::KM_PER_AU;
+    const double full = Gravity::SOFTENING * units::KM_PER_AU;
+    std::printf("  softening: %.3f km for two neutron stars, %.2f km with a planet, %.2f km with no radii\n", stars,
+                withPlanet, none);
+    CHECK(std::abs(stars - 0.24) < 1e-9, "two neutron stars are softened by %.6f km, expected 0.24", stars);
+    CHECK(relative(withPlanet, full) < 1e-12, "a neutron star and a planet are softened by %.3f km, expected %.3f",
+          withPlanet, full);
+    CHECK(relative(none, full) < 1e-12, "bodies with no radius are softened by %.3f km, expected %.3f", none, full);
+
+    // Touching, 24 km apart, their pull is weakened by under 0.02%
+    const double r = 2.0 * neutronstar::RADIUS_AU;
+    const double weakening = 1.0 - std::pow(r * r / (r * r + Gravity::softening2(star, star)), 1.5);
+    std::printf("  touching, their pull is %.4f%% weaker than Newton's\n", 100.0 * weakening);
+    CHECK(weakening < 2e-4, "touching neutron stars pull %.4f%% too weakly", 100.0 * weakening);
+}
+
+void testCircularPair() {
+    // With no gravitational waves, the merger scene's pair should stay 100 km apart for 10
+    // orbits, with relativity's extra pull and without it. The softening, which CircularPair
+    // leaves out, makes it wobble by about 2e-5
+    for (const double relativity : {0.0, 1.0}) {
+        Simulation sim;
+        sim.setIntegrator(std::make_unique<IAS15Integrator>());
+        sim.setRelativity(relativity);
+        sim.setRadiation(0.0);
+        sim.load(Preset::NeutronStarMerger);
+        CHECK(sim.getBodyCount() == 2, "the merger scene has %zu bodies, expected 2", sim.getBodyCount());
+        if (sim.getBodyCount() != 2) return;
+        const double start = pairSeparation(sim);
+        const CircularPair pair(sim.getBodies()[0].mass, sim.getBodies()[1].mass, start, relativity);
+        const double period = 2.0 * units::PI * start / pair.speed;
+        double worst = 0.0;
+        while (sim.time() < 10.0 * period) {
+            sim.step();
+            worst = std::max(worst, relative(pairSeparation(sim), start));
+        }
+        std::printf("  relativity %.0f: 10 orbits of %.2f ms at %.4f c, the separation strays by %.1e\n", relativity,
+                    period * units::SECONDS_PER_DAY * 1e3, pair.speed / units::SPEED_OF_LIGHT, worst);
+        CHECK(std::abs(start * units::KM_PER_AU - 100.0) < 1e-9, "the pair starts %.6f km apart, expected 100",
+              start * units::KM_PER_AU);
+        CHECK(worst < 1e-4, "with relativity %.0f the separation strayed by %.2e in 10 orbits", relativity, worst);
+    }
+}
+
+void testPetersInspiral() {
+    // Newton's gravity plus the waves' pull: GW170817's pair should shrink from 100 km to 50 km
+    // in the time Peters' formula gives, tau(100 km) - tau(50 km) = 0.3748 s
+    Simulation sim;
+    sim.setIntegrator(std::make_unique<IAS15Integrator>());
+    sim.setRelativity(0.0);
+    sim.setRadiation(1.0);
+    sim.load(Preset::NeutronStarMerger);
+    const double m1 = sim.getBodies()[0].mass, m2 = sim.getBodies()[1].mass;
+    const double a0 = pairSeparation(sim), a1 = 0.5 * a0;
+    const double expected = gw::mergerTime(m1, m2, a0) - gw::mergerTime(m1, m2, a1);
+    const double e0 = sim.totalEnergy();
+
+    double previous = a0, previousTime = 0.0, reached = -1.0;
+    while (sim.time() < 2.0 * expected && sim.getBodyCount() == 2) {
+        sim.step();
+        const double now = pairSeparation(sim);
+        if (now <= a1) {
+            reached = previousTime + (sim.time() - previousTime) * (previous - a1) / (previous - now);
+            break;
+        }
+        previous = now;
+        previousTime = sim.time();
+    }
+    const double seconds = reached * units::SECONDS_PER_DAY, peters = expected * units::SECONDS_PER_DAY;
+    std::printf("  100 km to 50 km in %.4f s, Peters' formula gives %.4f s\n", seconds, peters);
+    CHECK(std::abs(peters - 0.3748) < 0.001, "Peters' formula gives %.4f s, expected 0.3748", peters);
+    CHECK(reached > 0.0, "the pair didn't reach 50 km");
+    if (reached <= 0.0) return;
+    CHECK(relative(seconds, peters) < 0.01, "the pair took %.4f s, Peters' formula gives %.4f s", seconds, peters);
+
+    // What the waves carried away, added back, keeps the total. Printed with its sign: above 0
+    // means more was counted as carried off than the orbit lost
+    const double fell = relative(sim.totalEnergy(), e0);
+    const double kept = (sim.totalEnergy() + sim.radiatedEnergy() - e0) / std::abs(e0);
+    std::printf("  the orbit's energy changed by %.0f%%; with the waves' share added back, by %+.1e\n",
+                100.0 * fell, kept);
+    CHECK(std::abs(kept) < 1e-6, "the energy with the waves' share added back drifted by %+.2e", kept);
+}
+
+void testGw170817Band() {
+    // LIGO heard GW170817 for about 100 s from 24 Hz (Abbott et al. 2017). Peters' formula, from
+    // where Kepler's law puts the pair at 24 Hz, should agree. 1.46 and 1.27 Msun should give
+    // GWTC-1's chirp mass, 1.186
+    const double m1 = 1.46, m2 = 1.27;
+    const double a = gw::separationAt(m1 + m2, 24.0);
+    const double km = a * units::KM_PER_AU;
+    const double seconds = gw::mergerTime(m1, m2, a) * units::SECONDS_PER_DAY;
+    const double chirp = gw::chirpMass(m1, m2);
+    std::printf("  at 24 Hz the stars are %.1f km apart and %.1f s from merging; chirp mass %.4f\n", km, seconds,
+                chirp);
+    CHECK(std::abs(km - 399.4) < 1.0, "at 24 Hz the stars are %.1f km apart, expected 399.4", km);
+    CHECK(relative(seconds, 100.0) < 0.05, "Peters' formula gives %.1f s from 24 Hz, LIGO heard about 100", seconds);
+    CHECK(relative(chirp, 1.186) < 0.002, "the chirp mass is %.4f, expected 1.186", chirp);
+}
+
+void testNeutronStarFieldLines() {
+    // The light cylinder is 47,700 km for each second of spin (arXiv:2610.15779). The first
+    // pulsar, 1.337 s, has its open field lines start 0.79 degrees from its poles at 12 km
+    const double perSecond = neutronstar::lightCylinderKm(1.0);
+    const double cap = neutronstar::polarCapAngle(neutronstar::RADIUS_KM, 1.337) / units::DEG;
+    std::printf("  light cylinder %.0f km per second of spin; the first pulsar's caps reach %.3f deg\n", perSecond,
+                cap);
+    CHECK(relative(perSecond, 47700.0) < 1e-3, "the light cylinder is %.0f km per second, expected 47,700",
+          perSecond);
+    CHECK(std::abs(cap - 0.786) < 0.005, "the first pulsar's caps reach %.4f deg, expected 0.786", cap);
+
+    // A line leaving the surface 25 degrees from the axis reaches 5.6 radii, comes back down to
+    // the surface, and keeps r / sin^2(theta) the same all along
+    const Vector3D axis = Vector3D(1.0, 2.0, 2.0).normalized();
+    const Vector3D across = axis.cross(Vector3D(0.0, 0.0, 1.0)).normalized();
+    const double foot = 25.0 * units::DEG;
+    const double lambda = 1.0 / (std::sin(foot) * std::sin(foot));
+    const double start = neutronstar::fieldLinePoint(axis, across, lambda, foot, 1.0).magnitude();
+    const double end = neutronstar::fieldLinePoint(axis, across, lambda, units::PI - foot, 1.0).magnitude();
+    double worst = 0.0;
+    for (int k = 0; k <= 20; ++k) {
+        const double theta = foot + (units::PI - 2.0 * foot) * k / 20.0;
+        const Vector3D p = neutronstar::fieldLinePoint(axis, across, lambda, theta, 1.0);
+        const double angle = std::acos(std::clamp(p.dot(axis) / p.magnitude(), -1.0, 1.0));
+        worst = std::max(worst, relative(p.magnitude() / (std::sin(angle) * std::sin(angle)), lambda));
+    }
+    std::printf("  a line from 25 deg reaches %.3f radii; r / sin^2 strays by %.1e along it\n", lambda, worst);
+    CHECK(std::abs(lambda - 5.599) < 0.001, "a line from 25 deg reaches %.4f radii, expected 5.599", lambda);
+    CHECK(std::abs(start - 1.0) < 1e-12 && std::abs(end - 1.0) < 1e-12,
+          "the line's ends are %.15f and %.15f radii out, expected 1", start, end);
+    CHECK(worst < 1e-9, "r / sin^2(theta) strays by %.2e along the line", worst);
+}
+
+void testNeutronStarMerger() {
+    // The scene as the app starts it: Verlet, relativity and the waves on. The pair spirals in
+    // and leaves a 2.73 Msun black hole. Relativity's extra pull makes the orbit drain faster,
+    // so the stars touch before Peters' formula says they would
+    Simulation sim;
+    sim.load(Preset::NeutronStarMerger);
+    const double m1 = sim.getBodies()[0].mass, m2 = sim.getBodies()[1].mass;
+    const double contact = 2.0 * neutronstar::RADIUS_AU;
+    const double peters = gw::mergerTime(m1, m2, pairSeparation(sim)) - gw::mergerTime(m1, m2, contact);
+    while (sim.time() < 2.0 * peters && sim.getBodyCount() == 2) sim.step();
+    std::printf("  with relativity on the stars touched after %.4f s; Peters' formula gives %.4f s\n",
+                sim.time() * units::SECONDS_PER_DAY, peters * units::SECONDS_PER_DAY);
+    CHECK(sim.getBodyCount() == 1, "%zu bodies left, the stars should have merged", sim.getBodyCount());
+    if (sim.getBodyCount() != 1) return;
+    const Body& left = sim.getBodies()[0];
+    const double km = left.radius * units::KM_PER_AU, expectedKm = (m1 + m2) * 2.9533;
+    std::printf("  left: a %.2f Msun '%s' with a %.3f km horizon\n", left.mass, left.description().c_str(), km);
+    CHECK(left.isBlackHole(), "the merged stars didn't collapse into a black hole");
+    CHECK(relative(left.mass, m1 + m2) < 1e-12, "mass %.6f, expected %.6f", left.mass, m1 + m2);
+    CHECK(relative(km, expectedKm) < 1e-3, "the horizon is %.4f km, expected %.4f", km, expectedKm);
+    CHECK(sim.time() < peters, "with relativity on the stars took %.4f s, longer than Peters' %.4f s",
+          sim.time() * units::SECONDS_PER_DAY, peters * units::SECONDS_PER_DAY);
+    CHECK(sim.radiatedEnergy() > 0.0, "no energy was counted as carried away by the waves");
+}
+
 struct Test {
     const char* name;
     void (*run)();
@@ -982,6 +1158,12 @@ const Test TESTS[] = {
     {"neutron_star_apparent_radius", testNeutronStarApparentRadius},
     {"mercury_precession", testMercuryPrecession},
     {"s2_precession", testS2Precession},
+    {"pair_softening", testPairSoftening},
+    {"circular_pair", testCircularPair},
+    {"peters_inspiral", testPetersInspiral},
+    {"gw170817_band", testGw170817Band},
+    {"neutron_star_field_lines", testNeutronStarFieldLines},
+    {"neutron_star_merger", testNeutronStarMerger},
 };
 
 }

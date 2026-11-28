@@ -53,6 +53,75 @@ inline double clockSlowdown(double psi) {
     return rate > 0.0 ? 1.0 - std::sqrt(rate) : 1.0;
 }
 
+// The most compact a ball of even density can be, as Rs / R: at 8/9 the clock at its center
+// stops (Buchdahl 1959). Anything more compact, like a black hole's horizon, has stopped clocks inside
+constexpr double BUCHDAHL = 8.0 / 9.0;
+
+// A clock's rate inside a ball of even density, as a share of the rate far away, from
+// Schwarzschild's exact interior solution (1916). rsOverR is the ball's Schwarzschild radius over
+// its radius, rOverR how far out the clock is: 0 at the center, 1 at the surface, where it meets
+// sqrt(1 - Rs/r) outside
+inline double evenBallRate(double rsOverR, double rOverR) {
+    const double surface = std::sqrt(std::max(0.0, 1.0 - rsOverR));
+    const double here = std::sqrt(std::max(0.0, 1.0 - rsOverR * rOverR * rOverR));
+    return std::max(0.0, 1.5 * surface - 0.5 * here);
+}
+
+// Which mass the readout counts exactly at p: the one whose ball p is in (the smallest, if it's
+// in more than one), or else the one whose well is deepest there. -1 if there are none
+inline int ownMass(const std::vector<Mass>& masses, const emma::Vector3D& p) {
+    int own = -1;
+    bool inside = false;
+    double best = -1.0;
+    for (std::size_t i = 0; i < masses.size(); ++i) {
+        const Mass& m = masses[i];
+        const double r = (p - m.at).magnitude();
+        const bool in = r < m.radius;
+        if (in && (!inside || m.radius < masses[static_cast<std::size_t>(own)].radius)) {
+            own = static_cast<int>(i);
+            inside = true;
+        } else if (!inside) {
+            const double depth = well(m.mass, r, m.radius);
+            if (depth > best) {
+                best = depth;
+                own = static_cast<int>(i);
+            }
+        }
+    }
+    return own;
+}
+
+// How much slower a clock at p runs than one far away (0 = normal, 1 = stopped), for the readout.
+// The mass ownMass picks is counted exactly: sqrt(1 - Rs/r) outside it, Schwarzschild's interior
+// solution inside it, and stopped inside anything at or past Buchdahl's limit. Every other mass
+// adds its well on top, the weak-field way depthAt adds them
+inline double clockSlowdownAt(const std::vector<Mass>& masses, const emma::Vector3D& p) {
+    const int own = ownMass(masses, p);
+    if (own < 0) return 0.0;
+    const Mass& m = masses[static_cast<std::size_t>(own)];
+    const double rs = 2.0 * GM_PER_C2 * m.mass;
+    const double r = (p - m.at).magnitude();
+    double rate = 1.0;
+    if (rs <= 0.0) rate = 1.0;
+    else if (r >= m.radius && r > 0.0) rate = std::sqrt(std::max(0.0, 1.0 - rs / r));
+    else if (rs >= BUCHDAHL * m.radius) rate = 0.0;
+    else rate = evenBallRate(rs / m.radius, r / m.radius);
+
+    double others = 0.0;
+    for (std::size_t i = 0; i < masses.size(); ++i)
+        if (static_cast<int>(i) != own) others += well(masses[i].mass, (p - masses[i].at).magnitude(), masses[i].radius);
+    rate *= std::sqrt(std::max(0.0, 1.0 - 2.0 * others));
+    return 1.0 - rate;
+}
+
+// Is p inside a body's ball, one less compact than Buchdahl's limit? The readout then says the
+// body is counted as if its density were even
+inline bool insideBody(const std::vector<Mass>& masses, const emma::Vector3D& p) {
+    for (const Mass& m : masses)
+        if ((p - m.at).magnitude() < m.radius && 2.0 * GM_PER_C2 * m.mass < BUCHDAHL * m.radius) return true;
+    return false;
+}
+
 // The sheet as seen by someone falling freely at a point. They can't feel an even pull, so
 // the sheet's level and slope there are taken away. That's what lets Earth's own dip show
 // when you follow Earth

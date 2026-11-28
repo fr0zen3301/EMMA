@@ -17,6 +17,9 @@
 class Renderer {
 public:
     static constexpr sf::Color SPACE_COLOR{4, 4, 9};  // the window's background
+    // A second neutron star closer than this many of the first one's radii shares its
+    // ray-traced picture, with its pull added
+    static constexpr double NEUTRON_PAIR_REACH = 200.0;
 
     // How a black hole looks up close
     struct BlackHoleLook {
@@ -37,14 +40,22 @@ public:
         int body = -1;            // its index among the bodies; -1 for the solar system's Sgr A*
     };
 
-    // A neutron star to ray trace up close
+    // A neutron star to ray trace up close, and a second one close enough to share its picture
     struct NeutronStarSight {
-        emma::Vector3D center;     // scene coordinates
-        double mass = 0.0;         // Msun
-        double radius = 0.0;       // AU
-        emma::Vector3D spinAxis;   // Galactic coordinates
-        double turns = 0.0;        // how far the drawn star has turned, in turns
-        bool bendLight = true;     // false = light goes straight, to show what gravity does
+        struct Star {
+            emma::Vector3D center;    // scene coordinates
+            double mass = 0.0;        // Msun
+            double radius = 0.0;      // AU
+            emma::Vector3D spinAxis;  // Galactic coordinates
+            emma::Vector3D velocity;  // AU per day, Galactic coordinates
+        };
+        Star first;
+        std::optional<Star> second;  // drawn in the same picture, its pull added to the first's
+        double turns = 0.0;          // how far the drawn stars have turned, in turns
+        bool bendLight = true;       // false = light goes straight, to show what gravity does
+        bool doppler = true;         // a moving star looks brighter coming toward you
+        bool fieldLines = false;     // draw the field lines and beams, a diagram
+        bool glare = false;          // add a camera's glare round the stars
     };
 
     // Where a black hole ended up on screen, for its label, tooltip and clicks
@@ -64,15 +75,16 @@ public:
 
     void drawStarfield(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame);
     // Draws the grid. With masses and a sheetDepth above 0, it bends where clocks run slower.
-    // Returns psi at the middle of the view (for the clock readout)
+    // Returns psi at the middle of the view, the wells added up (the clock readout counts the
+    // nearest body exactly instead, with sheet::clockSlowdownAt)
     double drawGrid(sf::RenderTarget& target, const Camera& camera, const std::vector<sheet::Mass>& masses = {},
                     double sheetDepth = 0.0);
     void drawTrails(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
                     const std::vector<emma::Body>& bodies);
     // Draws the bodies. Big enough ones show their real surface. Black holes are drawn separately,
-    // and so is the body at index skip, a ray-traced neutron star
+    // and so are the bodies at indexes skip and skipAlso, ray-traced neutron stars
     void drawBodies(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
-                    const std::vector<emma::Body>& bodies, double julianDay, int skip = -1);
+                    const std::vector<emma::Body>& bodies, double julianDay, int skip = -1, int skipAlso = -1);
     void drawFlashes(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
                      const std::vector<emma::MergeFlash>& flashes) const;
     // A dashed line between two points in scene coordinates
@@ -90,10 +102,11 @@ public:
     // How big a hole's shadow looks on screen, in pixels
     static double shadowPixels(const Camera& camera, const emma::Vector3D& center, double mass);
 
-    // Ray traces a neutron star over the whole view, if it looks big enough. False if it
-    // doesn't, or ray tracing isn't available: then it's drawn as a plain body
+    // Ray traces a neutron star over the whole view, with its companion if it has one, when the
+    // first looks big enough. False if it doesn't, or ray tracing isn't available: then both
+    // are drawn as plain bodies
     bool drawNeutronStar(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
-                         const NeutronStarSight& star);
+                         const NeutronStarSight& sight);
     // How big a neutron star looks on screen, in pixels, its light's bending included
     static double neutronStarPixels(const Camera& camera, const emma::Vector3D& center, double mass,
                                     double radiusAU);
@@ -113,20 +126,35 @@ private:
     // Adds a line between two points, cut off where it goes behind the camera
     void addSegment(const Camera& camera, emma::Vector3D a, emma::Vector3D b, sf::Color ca, sf::Color cb);
 
-    // A neutron star's surface for the shader, in Rs and Galactic coordinates
+    // A neutron star for the shader. Lengths are in the first star's Rs, directions Galactic
     struct StarFace {
-        double surface = 0.0;      // its radius, in Rs
+        double surface = 0.0;      // its radius
+        double rsRatio = 1.0;      // its Rs, as a share of the first star's
+        emma::Vector3D center;     // relative to the first star; zero for the first star itself
         emma::Vector3D spinAxis;
         emma::Vector3D spinZero;   // where its longitude 0 points right now
         emma::Vector3D magnetic;   // its magnetic axis right now
-        double lineWidth = 0.0;    // half a grid line's width, in radians
+        emma::Vector3D fieldRef;   // across the magnetic axis, where field line 0 lies
+        emma::Vector3D velocity;   // as a fraction of c
     };
+    // The one or two neutron stars in a ray-traced picture, and how they're drawn
+    struct StarPicture {
+        StarFace first;
+        std::optional<StarFace> second;
+        double lineWidth = 0.0;     // half a grid line's width, in radians
+        double viewDistance = 0.0;  // the camera's distance from what it looks at, in the first star's Rs
+        bool fieldLines = false;
+        bool glare = false;
+    };
+    // One star's face, measured from origin in units of rsAU, turned turns turns
+    static StarFace faceFor(const NeutronStarSight::Star& star, double rsAU, const emma::Vector3D& origin,
+                            double turns, const SceneFrame& frame);
 
-    // Ray traces a black hole, or a neutron star when star isn't null. Only redraws when the
-    // view changes or the star turns. False if ray tracing isn't available
+    // Ray traces a black hole, or neutron stars when stars isn't null. Only redraws when the
+    // view changes or the stars move or turn. False if ray tracing isn't available
     bool traceBlackHole(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
                         const BlackHoleLook& look, const emma::Vector3D& axis, const emma::Vector3D& eyeRs,
-                        double distanceRs, const StarFace* star = nullptr);
+                        double distanceRs, const StarPicture* stars = nullptr);
     bool prepareRayTracing();
     // Paints the starfield into one image of the whole sky
     bool bakeSky();
@@ -164,7 +192,7 @@ private:
     std::optional<sf::Texture> skyMap;
     sf::RenderTexture traced;            // the last ray-traced picture
     std::array<double, 20> traceKey{};   // the view it was drawn for
-    std::array<double, 6> spinKey{};     // how far the neutron star in it had turned
+    std::array<double, 24> motionKey{};  // where the neutron stars in it were, and how far they'd turned
     bool tracedOnce = false;
     float tracedScale = 0.f;             // its resolution, as a fraction of full size
     sf::Clock sinceChanged;

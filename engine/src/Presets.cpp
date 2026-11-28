@@ -1,5 +1,6 @@
 #include "emma/Presets.hpp"
 #include "emma/Galaxy.hpp"
+#include "emma/Gravity.hpp"
 #include <cmath>
 #include <cstddef>
 
@@ -222,6 +223,41 @@ Scenario sgrAStars() {
     return s;
 }
 
+// The speed two bodies need, relative to each other, to stay on a circular orbit: the pull of
+// Gravity's forces at that separation, Newton's plus the relativity term, times the separation.
+// v^2 = GM / r + k (6 G^2 / c^2) M^2 / r^2, with k the relativity factor. AU per day
+double circularSpeed(double totalMass, double separation, double relativity) {
+    const double newton = units::G * totalMass / separation;
+    const double extra = relativity * Gravity::RELATIVITY_PULL * totalMass * totalMass / (separation * separation);
+    return std::sqrt(newton + extra);
+}
+
+// GW170817's two neutron stars, with spins kept small (GWTC-1: Abbott et al. 2019, PRX 9, 031040)
+constexpr double GW170817_PRIMARY = 1.46;    // Msun
+constexpr double GW170817_SECONDARY = 1.27;  // Msun
+// Where the scene starts. At this separation the waves pass about 200 Hz, and 0.4 s are left
+// until the stars touch (Abbott et al. 2017, ApJL 848, L12)
+constexpr double MERGER_START_KM = 100.0;
+constexpr double MERGER_VIEW_KM = 150.0;     // how much of the scene the camera shows
+constexpr double MERGER_VIEW_TILT = 30.0;    // degrees above the orbit the camera looks from
+
+Scenario neutronStarMerger(double relativity) {
+    Scenario s;
+    s.step = 1e-8;  // days (0.86 ms): the last orbits take about a millisecond
+    s.hasCalendar = false;
+    s.viewRadius = MERGER_VIEW_KM / units::KM_PER_AU;
+    const double tilt = MERGER_VIEW_TILT * units::DEG;
+    s.lookDirection = Vector3D(0.0, std::cos(tilt), -std::sin(tilt));
+    s.timeScale = 0.01 / units::SECONDS_PER_DAY;  // 0.01 s a second: the first orbits take about a second
+
+    const CircularPair pair(GW170817_PRIMARY, GW170817_SECONDARY, MERGER_START_KM / units::KM_PER_AU, relativity);
+    s.bodies.push_back(
+        Body::neutronStar("GW170817 primary", "", GW170817_PRIMARY, pair.position1, pair.velocity1));
+    s.bodies.push_back(
+        Body::neutronStar("GW170817 secondary", "", GW170817_SECONDARY, pair.position2, pair.velocity2));
+    return s;
+}
+
 Scenario emptySpace() {
     Scenario s;
     s.step = 0.1;
@@ -233,11 +269,26 @@ Scenario emptySpace() {
 
 } // namespace
 
-Scenario makeScenario(Preset preset, const SolarSnapshot* snapshot) {
+// The members are set in the order they're declared in Presets.hpp, speed first, whatever
+// order the list below is written in. The positions and velocities use speed, so it has to come first
+CircularPair::CircularPair(double mass1, double mass2, double separation, double relativity)
+    : speed(circularSpeed(mass1 + mass2, separation, relativity)) {
+    // Each body sits away from the center of mass by its share of the separation, and moves
+    // by the same share of the speed
+    const double total = mass1 + mass2;
+    const double share1 = mass2 / total, share2 = mass1 / total;
+    position1 = Vector3D(-separation * share1, 0.0);
+    position2 = Vector3D(separation * share2, 0.0);
+    velocity1 = Vector3D(0.0, -speed * share1);
+    velocity2 = Vector3D(0.0, speed * share2);
+}
+
+Scenario makeScenario(Preset preset, const SolarSnapshot* snapshot, double relativity) {
     switch (preset) {
     case Preset::SolarSystem: return solarSystem(snapshot);
     case Preset::AlphaCentauri: return alphaCentauri();
     case Preset::GalacticCenter: return sgrAStars();
+    case Preset::NeutronStarMerger: return neutronStarMerger(relativity);
     case Preset::Empty: return emptySpace();
     }
     return emptySpace();

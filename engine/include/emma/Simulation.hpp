@@ -20,7 +20,7 @@ namespace emma {
 class Simulation {
 public:
     static constexpr float FLASH_LIFETIME = 0.5f;  // seconds of real time
-    static constexpr double MIN_STEP = 1e-9;       // days (under 0.1 ms), the shortest step allowed
+    static constexpr double MIN_STEP = 1e-12;      // days (86 ns), the shortest step allowed
 
     // Settings from the parts, under the names the app and tests use
     static constexpr double SOFTENING = Gravity::SOFTENING;
@@ -47,6 +47,9 @@ public:
     // 0 = Newton only, 1 = real relativity, more = exaggerated
     void setRelativity(double factor);
     double relativity() const { return gravity.relativity; }
+    // 0 = no gravitational waves, 1 = real, more = exaggerated
+    void setRadiation(double factor);
+    double radiation() const { return gravity.radiation; }
 
     // Swaps the integrator. Above DIRECT_LIMIT bodies, IAS15 gives way to Verlet
     void setIntegrator(std::unique_ptr<Integrator> next);
@@ -60,6 +63,9 @@ public:
     std::vector<Vector3D> predictPath(const Vector3D& p, const Vector3D& v) const;
 
     double totalEnergy() const;      // Msun AU^2 / day^2
+    // The energy gravitational waves have carried away since the preset was loaded, Msun AU^2 / day^2.
+    // Added to totalEnergy(), it stays the same as the orbits shrink
+    double radiatedEnergy() const { return radiated; }
     Vector3D angularMomentum() const;  // Msun AU^2 / day, about the origin
 
     const World& getWorld() const { return world; }
@@ -82,6 +88,8 @@ public:
 private:
     int strongestPull(const Vector3D& p, int exclude) const;
     void checkIntegrator();  // switches IAS15 to Verlet above DIRECT_LIMIT bodies
+    void countWaves();       // adds the energy the waves carried away during the last piece
+    void restartWaves();     // counts on from the bodies as they are now
 
     World world;
     Gravity gravity;
@@ -93,6 +101,12 @@ private:
     Vector3D lookAlong;
     double timeScaleHint = 30.0;
     int lastSubsteps = 1;
+    double radiated = 0.0;       // Msun AU^2 / day^2, see radiatedEnergy()
+    double powerBefore = 0.0;    // the waves' power at the end of the last piece
+    double powerTime = 0.0;      // days, when that was
+    double earlierPower = 0.0;   // and at the end of the piece before it
+    double earlierTime = 0.0;
+    bool hasEarlier = false;     // false right after a restart, when there's no piece before
 };
 
 } // namespace emma

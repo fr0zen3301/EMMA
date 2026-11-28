@@ -1,5 +1,7 @@
 #pragma once
 #include "emma/Constants.hpp"
+#include "emma/Vector3D.hpp"
+#include <cmath>
 
 // Neutron star numbers, checked against their sources on 28 November 2026
 namespace emma::neutronstar {
@@ -22,5 +24,27 @@ constexpr double MIN_MASS = 1.17;
 
 // The usual reference mass, close to PSR J0437-4715's 1.418. The Add tab starts here
 constexpr double TYPICAL_MASS = 1.4;
+
+// The light cylinder, in km: how far out turning with the star would mean moving at the speed
+// of light, c P / 2 pi. About 47,700 km for each second of the spin period (arXiv:2610.15779)
+constexpr double lightCylinderKm(double periodSeconds) {
+    return units::SPEED_OF_LIGHT_KMS * periodSeconds / (2.0 * units::PI);
+}
+
+// How far from a magnetic pole the open field lines start, in radians: the edge of the polar
+// cap, where sin(theta) = sqrt(R / R_LC) (arXiv:2404.15953)
+inline double polarCapAngle(double radiusKm, double periodSeconds) {
+    return std::asin(std::sqrt(radiusKm / lightCylinderKm(periodSeconds)));
+}
+
+// A point on a dipole field line, r = L sin^2(theta), relative to the star's center and in its
+// radii. axis is the magnetic axis and across a direction at right angles to it, both of unit
+// length. lambda is L in the star's radii, how far out the line crosses the magnetic equator.
+// theta is the angle from the axis and phi the angle round it, starting from across
+inline Vector3D fieldLinePoint(const Vector3D& axis, const Vector3D& across, double lambda, double theta, double phi) {
+    const double r = lambda * std::sin(theta) * std::sin(theta);
+    const Vector3D around = across * std::cos(phi) + axis.cross(across) * std::sin(phi);
+    return around * (r * std::sin(theta)) + axis * (r * std::cos(theta));
+}
 
 }

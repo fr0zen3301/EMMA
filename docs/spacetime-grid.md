@@ -74,7 +74,7 @@ Problem: the rubber sheet is the picture everyone knows, but it's the wrong one 
 - It never flattens out: it keeps rising as √r forever, so there's no flat sheet far away to compare against.
 - On a rubber sheet the marble rolls into the dip because Earth's gravity pulls it down, so the picture uses gravity to explain gravity.
 
-Decision: draw ψ, the time part of the curvature, downward. For several masses it's just the sum, as long as the field is weak, which it is everywhere in EMMA except within a few Rs of a black hole. It goes to zero far from every mass. And the dip is where clocks run slow, which is why bodies move toward it. The sheet isn't a place: bodies don't sit on it or sink into it. It's a map of one number over the grid's plane.
+Decision: draw ψ, the time part of the curvature, downward. For several masses it's just the sum, as long as the field is weak, which it is everywhere in EMMA except within a few Rs of a black hole and at a neutron star: ψ is 0.18 at the surface of a 1.46 Sun neutron star and 0.28 at a 2.3 Sun one. There the sum is only approximate, and the clock readout counts the nearest body exactly (below). It goes to zero far from every mass. And the dip is where clocks run slow, which is why bodies move toward it. The sheet isn't a place: bodies don't sit on it or sink into it. It's a map of one number over the grid's plane.
 
 ### Following a planet
 
@@ -112,7 +112,31 @@ What that means for Earth: in the default solar-system view a cell is 1 AU, so E
 
 Problem: G M/(c² r) goes to infinity at the center of a point mass.
 
-Decision: inside a body, use the well of a ball of even density instead. It meets the outside value and slope at the surface, and is 1.5 times the surface value at the center. A black hole's ball is its horizon; inside it ψ passes 1/2, and the readout says a clock there stops.
+Decision: inside a body, the sheet uses the well of a ball of even density instead. It meets the outside value and slope at the surface, and is 1.5 times the surface value at the center. A black hole's ball is its horizon; inside it ψ passes 1/2, and the readout says a clock there stops.
+
+### Inside a neutron star
+
+Problem: that ball is the weak-field one. Following a body puts the middle of the view at its center, so the readout reported a neutron star's center clock from it, and a neutron star's field isn't weak. At the center of a 2.3 Sun star it said a clock runs 61% slow.
+
+Decision: the readout counts one body exactly: the one the middle of the view is inside, or else the one whose well is deepest there. Outside that body it uses √(1 − Rs/r), exact outside any mass that doesn't spin. Inside, it uses general relativity's exact answer for a ball of even density, Schwarzschild's interior solution (1916):
+
+```
+rate = (3/2) √(1 − Rs/R) − (1/2) √(1 − Rs r² / R³)
+```
+
+It meets √(1 − Rs/r) at the surface, r = R, and at the center becomes (3/2) √(1 − Rs/R) − 1/2. Every other mass adds its well on top, the weak-field way: the rate is multiplied by √(1 − 2ψ), with ψ from the others alone. The sheet keeps the weak-field ball, since it isn't to scale anyway.
+
+| Body | Rs/R | Center, weak-field ball | Center, even density | Surface |
+|---|---|---|---|---|
+| The Sun | 4.2 × 10⁻⁶ | 3.2 × 10⁻⁶ slow | 3.2 × 10⁻⁶ slow | 2.1 × 10⁻⁶ slow |
+| A 1.46 Sun neutron star | 0.359 | 32.1% slow | 29.9% slow | 20.0% slow |
+| A 2.3 Sun neutron star | 0.566 | 61.1% slow | 51.2% slow | 34.1% slow |
+
+The two agree for the Sun and part as the body gets more compact.
+
+A real body is denser at its center than an even ball. For a body whose density doesn't rise outward, the even ball's center clock is the fastest one possible for that mass and radius: that's how Buchdahl (1959) proved that no star can have Rs/R of 8/9 or more, where the even ball's center clock stops. So inside a body the readout is an upper bound on the rate, and it says so; how much slower the real center runs depends on the body's makeup, for a neutron star on its unknown equation of state. A ball at or past 8/9, such as a black hole's horizon, has stopped clocks inside.
+
+With two neutron stars close together there's no exact answer to compare with: only numerical relativity can work one out. The next correction to adding the wells is of order ψ₁ψ₂, about 0.4% of the rate with the stars 100 km apart and about 5% where they touch, and at that order which point in space the middle of the view stands for depends on the coordinates chosen. The readout keeps the sum for the others.
 
 ### Which masses
 
@@ -124,7 +148,7 @@ Decision: the 32 heaviest bodies, plus Sgr A* at the Galactic center in the sola
 
 Problem: the sheet isn't to scale, so the real numbers need to be somewhere.
 
-Decision: a line under the Depth slider says how much slower a clock at the middle of the view runs, as a fraction and as time lost in a year. It uses √(1 − 2ψ), which is exact for one mass that doesn't spin, so it's exact next to a lone black hole.
+Decision: a line under the Depth slider says how much slower a clock at the middle of the view runs, as a fraction and as time lost in a year. It counts the nearest body exactly, as in "Inside a neutron star", so it's exact anywhere outside one mass that doesn't spin, a lone black hole included, and an upper bound on the rate inside a body.
 
 ## Things to try
 
@@ -132,6 +156,7 @@ Decision: a line under the Depth slider says how much slower a clock at the midd
 2. Double-click Earth to follow it and zoom in until the Moon's orbit fills the view. The Sun's pull is gone, because you're falling with Earth. Earth's dip is in the middle, and toward the grid's edges the sheet takes the saddle shape of the Sun's tide: down toward the Sun and away from it, up to either side.
 3. Load Sgr A* and the S-stars and tick Bend the grid. The middle of the view is Sgr A* itself, so the readout says a clock there stops. Double-click S2 to follow it, and the readout becomes S2's clock: it swings from 2.2 × 10⁻⁵ slow at apocenter to 3.6 × 10⁻⁴ at pericenter. That slowing is about half of the 200 km/s redshift GRAVITY measured in S2's light at its 2018 pericenter; the other half comes from S2's speed.
 4. In empty space, add two black holes and launch stars between them. Their wells merge into one sheet, with a saddle between them where their pulls cancel.
+5. Load the neutron star merger, tick Bend the grid and follow GW170817 primary. The readout is the clock at its center: 29.9% slow from the star itself, a little more with its companion's well on top, and it says the real clock runs slower still.
 
 ## Glossary
 
@@ -147,6 +172,8 @@ Decision: a line under the Depth slider says how much slower a clock at the midd
 | Equivalence principle | In free fall, a uniform pull can't be felt or measured |
 | Tide | How a pull changes across a region: it stretches things along the line to the mass and squeezes them across |
 | Weak field | Where ψ is small, so Newton's gravity is almost right and the ψs of several masses simply add |
+| Schwarzschild's interior solution | General relativity's exact answer inside a ball of even density |
+| Buchdahl's limit | Rs/R = 8/9: no star can be more compact, since an even ball's center clock stops there and a real star's center runs slower still |
 
 ### Drawing
 
@@ -163,3 +190,6 @@ Decision: a line under the Depth slider says how much slower a clock at the midd
 - K. Schwarzschild (1916), Sitzungsberichte der Königlich Preußischen Akademie der Wissenschaften, 189: the metric whose time part gives a clock's rate, √(1 − Rs/r).
 - R. V. Pound & G. A. Rebka (1960), Physical Review Letters 4, 337: clocks running slower lower down, measured in a 22.5 m tower.
 - N. Ashby (2003), Living Reviews in Relativity 6, 1: relativity in GPS.
+- K. Schwarzschild (1916), Sitzungsberichte der Königlich Preußischen Akademie der Wissenschaften, 424: the field inside a ball of even density.
+- H. A. Buchdahl (1959), Physical Review 116, 1027: no static star can be more compact than Rs/R = 8/9.
+- D. Martin & M. Visser (2003), arXiv:gr-qc/0306038, and arXiv:2410.09783: the interior solution's clock rate, inside and at the center, in the form used here.

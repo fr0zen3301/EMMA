@@ -59,6 +59,18 @@ Vector3D positionAt(const Vector3D& x0, const Vector3D& v0, const Vector3D& a0,
     return x0 + v0 * t + p * (t * t);
 }
 
+// A body's velocity at fraction s of a piece of h days: v0 + h s (a0 + sum of b_k s^(k+1) / (k+2)).
+// The waves' pull depends on speed, so the forces along the curve need it
+Vector3D velocityAt(const Vector3D& v0, const Vector3D& a0, const std::array<Vector3D, 7>& b, double s, double h) {
+    Vector3D p;
+    for (std::size_t r = 0; r < 7; ++r) {
+        const std::size_t k = 6 - r;  // highest term first
+        p = b[k] / (static_cast<double>(k) + 2.0) + p * s;
+    }
+    p = a0 + p * s;
+    return v0 + p * (s * h);
+}
+
 // A body's velocity at the end of a piece of h days
 Vector3D velocityAtEnd(const Vector3D& v0, const Vector3D& a0, const std::array<Vector3D, 7>& b, double h) {
     Vector3D sum = a0;
@@ -152,7 +164,10 @@ void IAS15Integrator::converge(std::vector<Body>& bodies, Gravity& gravity, doub
         double change = 0.0, scale = 0.0;
         for (std::size_t node = 1; node < NODES.size(); ++node) {
             const double s = NODES[node];
-            for (std::size_t i = 0; i < n; ++i) bodies[i].position = positionAt(x0[i], v0[i], a0[i], b[i], s, h);
+            for (std::size_t i = 0; i < n; ++i) {
+                bodies[i].position = positionAt(x0[i], v0[i], a0[i], b[i], s, h);
+                bodies[i].velocity = velocityAt(v0[i], a0[i], b[i], s, h);
+            }
             gravity.accelerate(bodies);
 
             for (std::size_t i = 0; i < n; ++i) {

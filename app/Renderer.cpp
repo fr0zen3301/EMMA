@@ -38,6 +38,13 @@ constexpr double NEUTRON_TRACE_FROM_PX = 3.0;     // ray trace once the star loo
 constexpr double MAGNETIC_TILT = 45.0 * units::DEG;  // between the magnetic and spin axes
 constexpr double CAP_RADIUS = 15.0 * units::DEG;     // a hot cap's angular radius
 
+// The field lines and beams, a diagram (personal/neutron-star-merger-draft.md). All drawing
+// choices: the open field lines of a real pulsar start well under 1 degree from its poles.
+// The drawn lines leave the surface at these angles from the magnetic axis, in degrees
+constexpr double FIELD_LINE_FEET[4] = {25.0, 35.0, 45.0, 60.0};
+constexpr double BEAM_HALF_WIDTH = 1.5 * units::DEG;  // the beams are 3 degrees across
+constexpr double BEAM_RADII = 20.0;                   // and this many star radii long
+
 // Real surfaces
 constexpr double SURFACE_FROM_PX = 3.0;    // show the real surface once a body is this many px
 constexpr float SATURN_RING_IN = 1.2388f;  // ring edges, in Saturn radii
@@ -240,7 +247,7 @@ void Renderer::drawTrails(sf::RenderTarget& target, const Camera& camera, const 
 }
 
 void Renderer::drawBodies(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
-                          const std::vector<Body>& bodies, double julianDay, int skip) {
+                          const std::vector<Body>& bodies, double julianDay, int skip, int skipAlso) {
     const std::size_t n = bodies.size();
     screen.resize(n);
     radii.assign(n, 0.f);
@@ -249,7 +256,8 @@ void Renderer::drawBodies(sf::RenderTarget& target, const Camera& camera, const 
     for (std::size_t i = 0; i < n; ++i) {
         const Vector3D c = camera.toCamera(frame.place(bodies[i].position));
         depth[i] = c.z;
-        if (!camera.inFront(c) || bodies[i].isBlackHole() || static_cast<int>(i) == skip) continue;
+        const int index = static_cast<int>(i);
+        if (!camera.inFront(c) || bodies[i].isBlackHole() || index == skip || index == skipAlso) continue;
         screen[i] = camera.project(c);
         radii[i] = screenRadius(bodies[i].mass, bodies[i].radius, camera.focal() / c.z);
         visible[i] = 1;
@@ -557,33 +565,59 @@ double Renderer::neutronStarPixels(const Camera& camera, const Vector3D& center,
     return camera.focal() * std::tan(std::min(std::asin(sine), 1.45));
 }
 
-bool Renderer::drawNeutronStar(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
-                               const NeutronStarSight& star) {
-    if (neutronStarPixels(camera, star.center, star.mass, star.radius) < NEUTRON_TRACE_FROM_PX) return false;
-    const double rs = blackhole::schwarzschildRadiusAU(star.mass);
-    const Vector3D eye = (camera.target - star.center) + camera.eyeOffset();
-    const double distance = eye.magnitude() / rs;  // Rs
-    const double surface = star.radius / rs;
-    if (distance <= surface) return false;  // the eye is inside the star
-
-    // The star's axes right now. Longitude 0 and the magnetic axis turn around the spin axis
+Renderer::StarFace Renderer::faceFor(const NeutronStarSight::Star& star, double rsAU, const Vector3D& origin,
+                                     double turns, const SceneFrame& frame) {
     StarFace face;
-    face.surface = surface;
+    face.surface = star.radius / rsAU;
+    face.rsRatio = blackhole::schwarzschildRadiusAU(star.mass) / rsAU;
+    face.center = frame.toGalactic(star.center - origin) / rsAU;
+    // The star's axes right now. Longitude 0 and the magnetic axis turn around the spin axis
     face.spinAxis = star.spinAxis.normalized();
     Vector3D zero = Vector3D(0.0, 0.0, 1.0).cross(face.spinAxis);
     if (zero.lengthSquared() < 1e-12) zero = Vector3D(1.0, 0.0, 0.0).cross(face.spinAxis);
     zero = zero.normalized();
     const Vector3D east = face.spinAxis.cross(zero);
-    const double angle = 2.0 * units::PI * star.turns;
+    const double angle = 2.0 * units::PI * turns;
     face.spinZero = zero * std::cos(angle) + east * std::sin(angle);
     face.magnetic = face.spinAxis * std::cos(MAGNETIC_TILT) + face.spinZero * std::sin(MAGNETIC_TILT);
+    // Field line 0 lies in the plane of the two axes, on the spin axis's side, so the lines turn with the star
+    face.fieldRef = (face.spinAxis - face.magnetic * face.spinAxis.dot(face.magnetic)).normalized();
+    face.velocity = star.velocity / units::SPEED_OF_LIGHT;
+    return face;
+}
+
+bool Renderer::drawNeutronStar(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
+                               const NeutronStarSight& sight) {
+    const NeutronStarSight::Star& star = sight.first;
+    // Traced once either star looks big enough: the first isn't always the bigger-looking one
+    double pixels = neutronStarPixels(camera, star.center, star.mass, star.radius);
+    if (sight.second)
+        pixels = std::max(pixels, neutronStarPixels(camera, sight.second->center, sight.second->mass,
+                                                     sight.second->radius));
+    if (pixels < NEUTRON_TRACE_FROM_PX) return false;
+    const double rs = blackhole::schwarzschildRadiusAU(star.mass);
+    const Vector3D eye = (camera.target - star.center) + camera.eyeOffset();
+    const double distance = eye.magnitude() / rs;  // Rs
+    if (distance <= star.radius / rs) return false;  // the eye is inside the star
+    if (sight.second &&
+        ((camera.target - sight.second->center) + camera.eyeOffset()).magnitude() <= sight.second->radius)
+        return false;  // or inside the second one
+
+    StarPicture picture;
+    picture.first = faceFor(star, rs, star.center, sight.turns, frame);
+    // The second star starts half a turn on, so the two don't turn in step
+    if (sight.second) picture.second = faceFor(*sight.second, rs, star.center, sight.turns + 0.5, frame);
     // Grid lines about a pixel wide: one pixel covers this many radians of the star facing us
+    const double surface = picture.first.surface;
     const double pixel = (distance - surface) / (camera.focal() * surface);
-    face.lineWidth = std::clamp(1.2 * pixel, 0.003, 0.06);
+    picture.lineWidth = std::clamp(1.2 * pixel, 0.003, 0.06);
+    picture.viewDistance = camera.distance / rs;
+    picture.fieldLines = sight.fieldLines;
+    picture.glare = sight.glare;
 
     // No gas, and nothing to brighten
-    const BlackHoleLook look{2, star.bendLight, true, 0.f};
-    return traceBlackHole(target, camera, frame, look, face.spinAxis, eye / rs, distance, &face);
+    const BlackHoleLook look{2, sight.bendLight, sight.doppler, 0.f};
+    return traceBlackHole(target, camera, frame, look, picture.first.spinAxis, eye / rs, distance, &picture);
 }
 
 // ---------------------------------------------------------------------------- Ray tracing
@@ -639,8 +673,10 @@ bool Renderer::bakeSky() {
 
 bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
                               const BlackHoleLook& look, const Vector3D& holeAxis, const Vector3D& eyeRs,
-                              double distanceRs, const StarFace* star) {
+                              double distanceRs, const StarPicture* stars) {
     if (!prepareRayTracing()) return false;
+    const StarFace* star = stars ? &stars->first : nullptr;
+    const StarFace* second = stars && stars->second ? &*stars->second : nullptr;
 
     // Everything in Galactic coordinates, like the sky map
     const Vector3D eye = frame.toGalactic(eyeRs);
@@ -649,12 +685,14 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
     const Vector3D forward = frame.toGalactic(camera.forwardAxis());
     const sf::FloatRect& vp = camera.viewport;
 
-    // Only redraw when something changed
+    // Only redraw when something changed. For a black hole, where the eye is counts as the view.
+    // Neutron stars move on their own, so for them only the camera's own settings do, and their
+    // motion below asks for a new picture without dropping to half resolution
     const Vector3D axis = holeAxis.normalized();
-    const std::array<double, 20> key = {eye.x / distanceRs,
-                                        eye.y / distanceRs,
-                                        eye.z / distanceRs,
-                                        std::log(distanceRs),
+    const std::array<double, 20> key = {star ? 0.0 : eye.x / distanceRs,
+                                        star ? 0.0 : eye.y / distanceRs,
+                                        star ? 0.0 : eye.z / distanceRs,
+                                        std::log(star ? stars->viewDistance : distanceRs),
                                         right.x,
                                         right.y,
                                         right.z,
@@ -677,18 +715,28 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
         traceKey = key;
         sinceChanged.restart();
     }
-    // A turning neutron star needs a new picture every frame, but the view stays still, so it
-    // doesn't drop to half resolution
-    std::array<double, 6> spin{};
-    if (star) spin = {star->spinZero.x, star->spinZero.y, star->spinZero.z,
-                      star->magnetic.x, star->magnetic.y, star->magnetic.z};
-    bool turned = false;
-    for (std::size_t i = 0; i < spin.size() && !turned; ++i) turned = std::abs(spin[i] - spinKey[i]) > 1e-9;
-    if (turned) spinKey = spin;
+    // Neutron stars that move or turn need a new picture every frame, but the view stays still,
+    // so it doesn't drop to half resolution
+    std::array<double, 24> motion{};
+    if (star) {
+        const Vector3D center = second ? second->center : Vector3D();
+        const Vector3D zero = second ? second->spinZero : Vector3D();
+        motion = {eye.x, eye.y, eye.z,
+                  star->spinZero.x, star->spinZero.y, star->spinZero.z,
+                  star->magnetic.x, star->magnetic.y, star->magnetic.z,
+                  star->velocity.x, star->velocity.y, star->velocity.z,
+                  center.x, center.y, center.z,
+                  zero.x, zero.y, zero.z,
+                  stars->fieldLines ? 1.0 : 0.0, stars->glare ? 1.0 : 0.0, stars->lineWidth,
+                  0.0, 0.0, 0.0};
+    }
+    bool moved = false;
+    for (std::size_t i = 0; i < motion.size() && !moved; ++i) moved = std::abs(motion[i] - motionKey[i]) > 1e-9;
+    if (moved) motionKey = motion;
     // Half resolution while the view is moving, so it stays smooth
     const float scale = sinceChanged.getElapsedTime().asSeconds() > SETTLE_SECONDS ? 1.f : 0.5f;
 
-    if (changed || turned || scale != tracedScale) {
+    if (changed || moved || scale != tracedScale) {
         const sf::Vector2u size(std::max(1u, static_cast<unsigned>(std::lround(vp.size.x * scale))),
                                 std::max(1u, static_cast<unsigned>(std::lround(vp.size.y * scale))));
         if (traced.getSize() != size) {
@@ -720,15 +768,53 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
         s.setUniform("uBend", look.bendLight ? 1.f : 0.f);
         s.setUniform("uDoppler", look.doppler ? 1.f : 0.f);
         s.setUniform("uExposure", static_cast<float>(std::pow(2.0, static_cast<double>(look.brightness))));
-        s.setUniform("uEyeShift", static_cast<float>(1.0 / std::sqrt(1.0 - 1.0 / distanceRs)));
-        s.setUniform("uEscape", static_cast<float>(std::max(1.1 * distanceRs, 40.0)));
+        // How deep the eye sits in gravity, as Rs / r, with a second star's share added
+        double depth = 1.0 / distanceRs;
+        if (second) depth += second->rsRatio / std::max((eye - second->center).magnitude(), second->surface);
+        s.setUniform("uEyeShift", static_cast<float>(1.0 / std::sqrt(std::max(1.0 - depth, 1e-6))));
+        // Rays escape past here. With field lines it's far enough out for the whole beams, and with
+        // a second star, far enough out to take it in
+        double escape = std::max(1.1 * distanceRs, 40.0);
+        if (star && stars->fieldLines) escape = std::max(escape, 1.05 * BEAM_RADII * star->surface);
+        if (second) {
+            const double reach = second->center.magnitude();
+            escape = std::max(escape, 1.5 * reach + 2.0 * second->surface);
+            if (stars->fieldLines) escape = std::max(escape, 1.05 * (reach + BEAM_RADII * second->surface));
+        }
+        s.setUniform("uEscape", static_cast<float>(escape));
         s.setUniform("uSky", *skyMap);
-        s.setUniform("uSurface", star ? static_cast<float>(star->surface) : 0.f);
-        s.setUniform("uSpinAxis", glsl(star ? star->spinAxis : Vector3D(0.0, 0.0, 1.0)));
-        s.setUniform("uSpinZero", glsl(star ? star->spinZero : Vector3D(1.0, 0.0, 0.0)));
-        s.setUniform("uMagnetic", glsl(star ? star->magnetic : Vector3D(0.0, 0.0, 1.0)));
+
+        // The neutron stars. For a black hole these are placeholders the shader doesn't use
+        const StarFace none{};
+        const StarFace& a = star ? *star : none;
+        const StarFace& b = second ? *second : none;
+        s.setUniform("uSurface", star ? static_cast<float>(a.surface) : 0.f);
+        s.setUniform("uSpinAxis", glsl(star ? a.spinAxis : Vector3D(0.0, 0.0, 1.0)));
+        s.setUniform("uSpinZero", glsl(star ? a.spinZero : Vector3D(1.0, 0.0, 0.0)));
+        s.setUniform("uMagnetic", glsl(star ? a.magnetic : Vector3D(0.0, 0.0, 1.0)));
+        s.setUniform("uFieldRef", glsl(star ? a.fieldRef : Vector3D(1.0, 0.0, 0.0)));
+        s.setUniform("uVelocity", glsl(a.velocity));
         s.setUniform("uCapCos", static_cast<float>(std::cos(CAP_RADIUS)));
-        s.setUniform("uLineWidth", star ? static_cast<float>(star->lineWidth) : 0.f);
+        s.setUniform("uLineWidth", stars ? static_cast<float>(stars->lineWidth) : 0.f);
+        s.setUniform("uCompanion", second ? 1.f : 0.f);
+        s.setUniform("uCenter2", glsl(b.center));
+        s.setUniform("uMass2", second ? static_cast<float>(b.rsRatio) : 0.f);
+        s.setUniform("uSurface2", second ? static_cast<float>(b.surface) : 0.f);
+        s.setUniform("uSpinAxis2", glsl(second ? b.spinAxis : Vector3D(0.0, 0.0, 1.0)));
+        s.setUniform("uSpinZero2", glsl(second ? b.spinZero : Vector3D(1.0, 0.0, 0.0)));
+        s.setUniform("uMagnetic2", glsl(second ? b.magnetic : Vector3D(0.0, 0.0, 1.0)));
+        s.setUniform("uFieldRef2", glsl(second ? b.fieldRef : Vector3D(1.0, 0.0, 0.0)));
+        s.setUniform("uVelocity2", glsl(b.velocity));
+        s.setUniform("uFieldLines", stars && stars->fieldLines ? 1.f : 0.f);
+        s.setUniform("uGlare", stars && stars->glare ? 1.f : 0.f);
+        // Where each shell of field lines crosses the magnetic equator: L = R / sin^2 of its foot's angle
+        float shells[4];
+        for (int k = 0; k < 4; ++k) {
+            const double foot = std::sin(FIELD_LINE_FEET[k] * units::DEG);
+            shells[k] = static_cast<float>(1.0 / (foot * foot));
+        }
+        s.setUniform("uShells", sf::Glsl::Vec4(shells[0], shells[1], shells[2], shells[3]));
+        s.setUniform("uBeam", sf::Glsl::Vec2(static_cast<float>(BEAM_HALF_WIDTH), static_cast<float>(BEAM_RADII)));
 
         // One rectangle over the whole picture; the shader colors every pixel
         sf::VertexArray quad(sf::PrimitiveType::TriangleStrip, 4);

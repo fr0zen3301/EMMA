@@ -23,6 +23,7 @@ private:
     double dynamicalTime(const std::vector<Body>& bodies) const;
 
     std::vector<Vector3D> oldAcceleration;
+    std::vector<Vector3D> oldVelocity;  // each body's velocity at the start of the piece
     bool stale = true;       // accelerations need working out before the next step
     bool jerkValid = false;  // oldAcceleration holds the last piece's accelerations
     double lastPiece = 0.0;  // days, the previous piece's length

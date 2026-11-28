@@ -374,6 +374,58 @@ void testSheetFalling() {
     CHECK(std::abs(along) < 0.01 * tilt, "the tide %.3e isn't far below the slope %.3e it replaces", along, tilt);
 }
 
+void testSheetCenterClock() {
+    // Inside a ball of even density, Schwarzschild's interior solution meets sqrt(1 - Rs/R) at the
+    // surface, and at Buchdahl's limit, Rs/R = 8/9, the clock at the center stops
+    for (const double x : {1e-6, 0.359, 0.566})
+        CHECK(std::abs(sheet::evenBallRate(x, 1.0) - std::sqrt(1.0 - x)) < 1e-15,
+              "at Rs/R = %.3g the surface rate is %.15f, outside it's %.15f", x, sheet::evenBallRate(x, 1.0),
+              std::sqrt(1.0 - x));
+    CHECK(sheet::evenBallRate(sheet::BUCHDAHL, 0.0) < 1e-12, "at Buchdahl's limit the center's clock runs at %.3e",
+          sheet::evenBallRate(sheet::BUCHDAHL, 0.0));
+
+    // A 1.46 Msun neutron star, 12 km in radius. At its center a clock runs 29.94% slow; the
+    // weak-field ball EMMA used before said 32.10%. On its surface, 19.96%
+    const double km = 1.0 / units::KM_PER_AU;
+    const std::vector<sheet::Mass> star = {sheet::Mass{Vector3D(), 1.46, 12.0 * km}};
+    const double center = sheet::clockSlowdownAt(star, Vector3D());
+    const double weak = sheet::clockSlowdown(sheet::depthAt(star, Vector3D()));
+    const double surface = sheet::clockSlowdownAt(star, Vector3D(12.0 * km, 0.0));
+    std::printf("  1.46 Msun neutron star: %.2f%% slow at the center (weak-field ball %.2f%%), %.2f%% at the surface\n",
+                100.0 * center, 100.0 * weak, 100.0 * surface);
+    CHECK(std::abs(center - 0.29936) < 1e-4, "at the star's center a clock is %.5f slow, expected 0.29936", center);
+    CHECK(std::abs(weak - 0.32101) < 1e-4, "the weak-field ball gives %.5f, expected 0.32101", weak);
+    CHECK(std::abs(surface - 0.19957) < 1e-4, "on the star's surface a clock is %.5f slow, expected 0.19957", surface);
+
+    // The Sun is weak enough that both ways agree
+    const std::vector<sheet::Mass> sun = {sheet::Mass{Vector3D(), 1.0, units::SOLAR_RADIUS_AU}};
+    const double sunExact = sheet::clockSlowdownAt(sun, Vector3D());
+    const double sunWeak = sheet::clockSlowdown(sheet::depthAt(sun, Vector3D()));
+    std::printf("  the Sun's center: %.5e slow, %.5e with the weak-field ball\n", sunExact, sunWeak);
+    CHECK(relative(sunExact, sunWeak) < 1e-3, "at the Sun's center the two ways give %.5e and %.5e", sunExact, sunWeak);
+
+    // With a companion 100 km away, the star the clock is in is counted exactly and the
+    // companion's well is added on top
+    const std::vector<sheet::Mass> pair = {star[0], sheet::Mass{Vector3D(100.0 * km, 0.0), 1.27, 12.0 * km}};
+    const double both = sheet::clockSlowdownAt(pair, Vector3D());
+    const double expected = 1.0 - (1.0 - center) * std::sqrt(1.0 - 2.0 * sheet::GM_PER_C2 * 1.27 / (100.0 * km));
+    CHECK(relative(both, expected) < 1e-12, "with a companion the center clock is %.6f slow, expected %.6f", both,
+          expected);
+    CHECK(sheet::insideBody(pair, Vector3D()) && !sheet::insideBody(pair, Vector3D(50.0 * km, 0.0)),
+          "insideBody got the star's center or the point between the stars wrong");
+
+    // A black hole is unchanged: exact outside, stopped at the horizon and inside it
+    const double rs = 2.0 * sheet::GM_PER_C2 * 10.0;
+    const std::vector<sheet::Mass> hole = {sheet::Mass{Vector3D(), 10.0, rs}};
+    const double near = sheet::clockSlowdownAt(hole, Vector3D(1.5 * rs, 0.0));
+    CHECK(relative(near, 1.0 - std::sqrt(1.0 / 3.0)) < 1e-12, "at 1.5 Rs a clock loses %.12f, expected %.12f", near,
+          1.0 - std::sqrt(1.0 / 3.0));
+    CHECK(sheet::clockSlowdownAt(hole, Vector3D(rs, 0.0)) == 1.0 &&
+              sheet::clockSlowdownAt(hole, Vector3D(0.5 * rs, 0.0)) == 1.0,
+          "at or inside the horizon a clock still ticks");
+    CHECK(!sheet::insideBody(hole, Vector3D(0.5 * rs, 0.0)), "inside a horizon was taken for inside a body");
+}
+
 struct Test {
     const char* name;
     void (*run)();
@@ -391,6 +443,7 @@ const Test TESTS[] = {
     {"sheet_clocks", testSheetClocks},
     {"sheet_ball", testSheetBall},
     {"sheet_falling", testSheetFalling},
+    {"sheet_center_clock", testSheetCenterClock},
 };
 
 }

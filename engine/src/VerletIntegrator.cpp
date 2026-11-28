@@ -33,19 +33,24 @@ int VerletIntegrator::step(World& world, Gravity& gravity, double dt, const std:
 
 void VerletIntegrator::piece(World& world, Gravity& gravity, double h) {
     // Move the bodies, work out the new pull, then update the speeds with the average of
-    // the old and new pull
+    // the old and new pull. The waves' pull depends on speed too, so while the new pull is
+    // worked out each speed is moved ahead by the old pull, a guess at where it will end up.
+    // Pulls that don't depend on speed come out exactly as before
     std::vector<Body>& bodies = world.bodies;
     const double halfHSq = 0.5 * h * h;
     oldAcceleration.resize(bodies.size());
+    oldVelocity.resize(bodies.size());
     for (std::size_t i = 0; i < bodies.size(); ++i) {
         Body& b = bodies[i];
         b.previousPosition = b.position;
         b.position += b.velocity * h + b.acceleration * halfHSq;
         oldAcceleration[i] = b.acceleration;
+        oldVelocity[i] = b.velocity;
+        b.velocity += b.acceleration * h;
     }
     gravity.accelerate(bodies);
     for (std::size_t i = 0; i < bodies.size(); ++i)
-        bodies[i].velocity += (oldAcceleration[i] + bodies[i].acceleration) * (0.5 * h);
+        bodies[i].velocity = oldVelocity[i] + (oldAcceleration[i] + bodies[i].acceleration) * (0.5 * h);
 
     world.time += h;
     lastPiece = h;

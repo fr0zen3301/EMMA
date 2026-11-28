@@ -1,12 +1,12 @@
 #pragma once
 
-// The GPU program that ray traces a black hole or a neutron star. Each pixel follows its light
-// ray backward from the eye, bending around the mass. Lengths are in Schwarzschild radii.
-// Written for GLSL 1.10, the version SFML uses
+// The GPU program that ray traces a black hole, or one or two neutron stars. Each pixel follows
+// its light ray backward from the eye, bending around the mass. Lengths are in Schwarzschild
+// radii (of the first star, for neutron stars). Written for GLSL 1.10, the version SFML uses
 inline constexpr const char* BLACK_HOLE_SHADER = R"(
 uniform vec2 uCenter;      // the middle of the picture, in pixels
 uniform float uFocal;      // focal length, in pixels
-uniform vec3 uEye;         // the eye, relative to the hole
+uniform vec3 uEye;         // the eye, relative to the hole or the first star
 uniform vec3 uRight;       // the camera's axes
 uniform vec3 uUp;
 uniform vec3 uForward;
@@ -15,23 +15,48 @@ uniform vec3 uAxis1;       // two directions flat across the gas
 uniform vec3 uAxis2;
 uniform float uLook;       // 0 = real gas, 1 = thin disk, 2 = nothing
 uniform float uBend;       // 1 = light bends, 0 = light goes straight
-uniform float uDoppler;    // 1 = moving gas changes color and brightness
+uniform float uDoppler;    // 1 = moving gas and moving stars change color and brightness
 uniform float uExposure;
-uniform float uEyeShift;   // the color shift from the eye being in the hole's gravity
+uniform float uEyeShift;   // the color shift from the eye being in gravity
 uniform float uEscape;     // a ray moving out past this radius has escaped
 uniform sampler2D uSky;    // the starfield
-uniform float uSurface;    // a neutron star's radius; 0 for a black hole, which has no surface
-uniform vec3 uSpinAxis;    // the neutron star's spin axis
+
+// Neutron stars. The first one sits at the center
+uniform float uSurface;    // the first star's radius; 0 for a black hole, which has no surface
+uniform vec3 uSpinAxis;    // its spin axis
 uniform vec3 uSpinZero;    // where its longitude 0 points right now: it turns with the star
 uniform vec3 uMagnetic;    // its magnetic axis right now
+uniform vec3 uFieldRef;    // across its magnetic axis, where field line 0 lies
+uniform vec3 uVelocity;    // its velocity, as a fraction of c
 uniform float uCapCos;     // the cosine of a hot cap's angular radius
 uniform float uLineWidth;  // half the width of a grid line, in radians
+uniform float uCompanion;  // 1 = a second neutron star shares the picture
+uniform vec3 uCenter2;     // the second star's center
+uniform float uMass2;      // its Rs, as a share of the first star's
+uniform float uSurface2;   // its radius
+uniform vec3 uSpinAxis2;   // its axes and velocity, as for the first star
+uniform vec3 uSpinZero2;
+uniform vec3 uMagnetic2;
+uniform vec3 uFieldRef2;
+uniform vec3 uVelocity2;
+uniform float uFieldLines; // 1 = draw the field lines and beams, a diagram
+uniform vec4 uShells;      // where the drawn field lines cross the magnetic equator, in star radii
+uniform vec2 uBeam;        // a beam's half width (radians) and length (star radii)
+uniform float uGlare;      // 1 = add a camera's glare round the stars
 
 const float PI = 3.14159265;
+const float SQRT_PI = 1.7724539;
 const float DISK_IN = 3.0;        // the disk's inner edge
 const float DISK_OUT = 14.0;
 const float FLUX_PEAK = 0.05665;  // the disk's brightest value, used to scale it
 const float T_PEAK = 6500.0;      // kelvin, chosen so the colors look good
+const float LINE_HALF_WIDTH = 0.035;  // a field line's half width, in star radii
+const float LINE_GLOW = 0.5;          // the light a ray picks up crossing a field line
+const float BEAM_GLOW = 0.9;          // and crossing a beam
+const float FIELD_REACH = 6.0;        // star radii: the outermost drawn field line reaches 5.6
+const float FIELD_STEP = 0.08;        // star radii: the longest step among the field lines
+const float GLARE_REACH = 0.25;       // star radii: how far glare spreads past the edge
+const float GLARE_GLOW = 0.8;
 
 float hash(float n) { return fract(sin(n * 127.1) * 43758.5453); }
 
@@ -81,23 +106,39 @@ float shift(vec3 p, vec3 dir, float fraction) {
     return sqrt(max(1.0 - 1.0 / r, 0.0)) / (gamma * (1.0 - v * dot(along, -dir))) * uEyeShift;
 }
 
-// The pull that bends a ray the way gravity bends light
-vec3 pull(vec3 x, float h2) {
+// The pull that bends a ray the way gravity bends light. Alone, a mass bends it with the ray's
+// angular momentum about it, h2 squared, which then stays the same all along. With a second star
+// each star pulls with the ray's angular momentum about that star right now, worked out from the
+// ray's direction dir, and the two pulls are added
+vec3 pull(vec3 x, vec3 dir, float h2) {
     float r2 = dot(x, x);
-    return -1.5 * h2 * x / (r2 * r2 * sqrt(r2)) * uBend;
+    if (uCompanion < 0.5) return -1.5 * h2 * x / (r2 * r2 * sqrt(r2)) * uBend;
+    vec3 h = cross(x, dir);
+    vec3 a = -1.5 * dot(h, h) * x / (r2 * r2 * sqrt(r2));
+    vec3 y = x - uCenter2;
+    vec3 k = cross(y, dir);
+    float s2 = dot(y, y);
+    a -= 1.5 * uMass2 * dot(k, k) * y / (s2 * s2 * sqrt(s2));
+    return a * uBend;
 }
 
-// A neutron star's surface at n, the unit-length point where a ray hit it
-vec3 starSurface(vec3 n) {
-    // Light climbing out of the star loses energy, the same redshift as gas near a hole
-    float g = sqrt(1.0 - 1.0 / uSurface) * uEyeShift;
+// How much a surface moving at beta (a fraction of c) shifts the frequency of light it sends
+// toward the eye, in direction toEye
+float beaming(vec3 beta, vec3 toEye) {
+    float gamma = 1.0 / sqrt(max(1.0 - dot(beta, beta), 0.0001));
+    return 1.0 / (gamma * (1.0 - dot(beta, toEye)));
+}
+
+// A neutron star's surface at n, the unit-length point where a ray hit it. g is how much its
+// light shifts on the way to the eye, from climbing out of gravity and from the star's motion
+vec3 starSurface(vec3 n, vec3 spinAxis, vec3 spinZero, vec3 magnetic, float g) {
     // Two hot caps where the magnetic axis meets the surface, with soft edges
-    float cap = smoothstep(uCapCos - 0.015, uCapCos + 0.015, abs(dot(n, uMagnetic)));
+    float cap = smoothstep(uCapCos - 0.015, uCapCos + 0.015, abs(dot(n, magnetic)));
     // A grid line every 30 degrees of latitude and longitude, turning with the star
     float spacing = PI / 6.0;
-    float lat = asin(clamp(dot(n, uSpinAxis), -1.0, 1.0));
-    vec3 east = cross(uSpinAxis, uSpinZero);
-    float lon = atan(dot(n, east), dot(n, uSpinZero) + 0.000001);
+    float lat = asin(clamp(dot(n, spinAxis), -1.0, 1.0));
+    vec3 east = cross(spinAxis, spinZero);
+    float lon = atan(dot(n, east), dot(n, spinZero) + 0.000001);
     float dLat = abs(lat - spacing * floor(lat / spacing + 0.5));
     float dLon = abs(lon - spacing * floor(lon / spacing + 0.5)) * cos(lat);
     float line = 1.0 - smoothstep(uLineWidth, 2.0 * uLineWidth, min(dLat, dLon));
@@ -107,26 +148,83 @@ vec3 starSurface(vec3 n) {
     return vec3(1.0) - exp(-blackbody(40000.0) * intensity * uExposure);
 }
 
+// How far p, relative to a star's center, is from the nearest drawn field line. R is the star's
+// radius, m its magnetic axis and e1 where field line 0 lies across it. The lines are dipole
+// lines, r = L sin^2(theta): four shells of them, six round the axis in each
+float lineDistance(vec3 p, float R, vec3 m, vec3 e1) {
+    float r = length(p);
+    float c = dot(p, m) / r;
+    float s2 = max(1.0 - c * c, 0.0001);
+    float s = sqrt(s2);
+    float lambda = r / (s2 * R);  // where the line through p crosses the magnetic equator, in radii
+    vec4 apart = abs(vec4(lambda) - uShells);
+    float shell = min(min(apart.x, apart.y), min(apart.z, apart.w));
+    // A change in L moves the line this far across: L changes sqrt(1 + 3 cos^2) / sin^3 per unit of distance
+    float across = shell * R * s2 * s / sqrt(1.0 + 3.0 * c * c);
+    vec3 e2 = cross(m, e1);
+    float phi = atan(dot(p, e2), dot(p, e1) + 0.000001);
+    float spacing = PI / 3.0;
+    float around = r * s * abs(phi - spacing * floor(phi / spacing + 0.5));
+    return sqrt(across * across + around * around);
+}
+
+// The light a star's field lines and beams send along a ray at p (relative to the star's center),
+// per unit of path, for a ray that samples it every ds. A line or beam thinner than the step is
+// widened to it and dimmed to match, so the light it adds stays the same whatever the step
+float fieldGlow(vec3 p, float R, vec3 m, vec3 e1, float ds) {
+    float r = length(p);
+    if (r < R) return 0.0;
+    float glow = 0.0;
+    if (r < FIELD_REACH * R) {
+        float w = LINE_HALF_WIDTH * R;
+        float we = max(w, 0.5 * ds);
+        float d = lineDistance(p, R, m, e1);
+        glow += LINE_GLOW * w / (SQRT_PI * we * we) * exp(-d * d / (we * we));
+    }
+    float along = abs(dot(p, m));
+    if (along < uBeam.y * R) {
+        float d = sqrt(max(r * r - along * along, 0.0));
+        float w = uBeam.x * along;
+        float we = max(w, 0.5 * ds);
+        float fade = smoothstep(R, 1.5 * R, along) * (1.0 - smoothstep(0.6 * uBeam.y * R, uBeam.y * R, along));
+        glow += BEAM_GLOW * fade * w / (SQRT_PI * we * we) * exp(-d * d / (we * we));
+    }
+    return glow;
+}
+
 void main() {
     vec2 q = gl_FragCoord.xy - uCenter;
     vec3 v = normalize(uForward * uFocal + uRight * q.x + uUp * q.y);
     vec3 x = uEye;
     vec3 h = cross(x, v);
     float h2 = dot(h, h);
-    vec3 a = pull(x, h2);
+    vec3 a = pull(x, v, h2);
 
     vec3 light = vec3(0.0);  // light from the thin disk
     float cover = 0.0;       // how much the disk blocks what's behind it
     float glow = 0.0;        // light from the gas
-    int stop = 0;            // 1 = fell in, 2 = escaped, 3 = hidden behind the disk, 4 = hit a neutron star
-    if (length(x) < uSurface) stop = 4;  // the eye is inside the star
+    float field = 0.0;       // light from the field lines and beams
+    float closest1 = 1000.0; // how close the ray came to each star's surface, in that star's radii
+    float closest2 = 1000.0;
+    // 1 = fell in, 2 = escaped, 3 = hidden behind the disk, 4 = hit the first star, 5 = hit the second
+    int stop = 0;
+    if (length(x) < uSurface) stop = 4;  // the eye is inside a star
+    if (uCompanion > 0.5 && length(x - uCenter2) < uSurface2) stop = 5;
+    // Field lines and a second star need more, shorter steps
+    int limit = (uFieldLines > 0.5 || uCompanion > 0.5) ? 900 : 600;
 
-    for (int i = 0; i < 600; i++) {
-        if (stop != 0) break;
+    for (int i = 0; i < 900; i++) {
+        if (stop != 0 || i >= limit) break;
         float r = length(x);
-        float dt = max(0.06 * r, 0.01);
+        float r2 = 1000000.0;
+        if (uCompanion > 0.5) r2 = length(x - uCenter2);
+        float dt = max(0.06 * min(r, r2), 0.01);
+        if (uFieldLines > 0.5) {
+            if (r < FIELD_REACH * uSurface) dt = min(dt, FIELD_STEP * uSurface);
+            if (r2 < FIELD_REACH * uSurface2) dt = min(dt, FIELD_STEP * uSurface2);
+        }
         vec3 xn = x + v * dt + 0.5 * a * dt * dt;
-        vec3 an = pull(xn, h2);
+        vec3 an = pull(xn, v + a * dt, h2);
         vec3 vn = v + 0.5 * (a + an) * dt;
 
         if (uLook > 0.5 && uLook < 1.5) {
@@ -166,6 +264,14 @@ void main() {
             }
         }
 
+        if (uFieldLines > 0.5) {
+            // The field lines and beams the ray passes on this step
+            vec3 mid = 0.5 * (x + xn);
+            float ds = length(xn - x);
+            field += fieldGlow(mid, uSurface, uMagnetic, uFieldRef, ds) * ds;
+            if (uCompanion > 0.5) field += fieldGlow(mid - uCenter2, uSurface2, uMagnetic2, uFieldRef2, ds) * ds;
+        }
+
         vec3 xp = x;
         x = xn;
         v = vn;
@@ -182,6 +288,23 @@ void main() {
             stop = 4;
             break;
         }
+        if (uCompanion > 0.5) {
+            vec3 y = x - uCenter2;
+            float rn2 = length(y);
+            if (rn2 < uSurface2) {
+                // The same for the second star, measured from its center
+                vec3 yp = xp - uCenter2;
+                vec3 d = x - xp;
+                float qa = dot(d, d);
+                float qb = dot(yp, d);
+                float qc = dot(yp, yp) - uSurface2 * uSurface2;
+                x = xp + d * ((-qb - sqrt(max(0.0, qb * qb - qa * qc))) / qa);
+                stop = 5;
+                break;
+            }
+            closest2 = min(closest2, (rn2 - uSurface2) / uSurface2);
+        }
+        if (uSurface > 0.0) closest1 = min(closest1, (rn - uSurface) / uSurface);
         if (rn < 1.0) { stop = 1; break; }
         if (rn > uEscape && dot(x, v) > 0.0) { stop = 2; break; }
         if (cover > 0.995) { stop = 3; break; }
@@ -190,7 +313,17 @@ void main() {
     vec3 background = stop == 2 ? sky(normalize(v)) : vec3(0.0);
     vec3 color;
     if (stop == 4) {
-        color = starSurface(normalize(x));
+        // Light climbing out of the star loses energy, the same redshift as gas near a hole,
+        // a little more with a second star's gravity on top
+        float depth = 1.0 / uSurface + (uCompanion > 0.5 ? uMass2 / length(uCenter2) : 0.0);
+        float g = sqrt(max(1.0 - depth, 0.0001)) * uEyeShift;
+        if (uDoppler > 0.5) g *= beaming(uVelocity, -normalize(v));
+        color = starSurface(normalize(x), uSpinAxis, uSpinZero, uMagnetic, g);
+    } else if (stop == 5) {
+        float depth = uMass2 / uSurface2 + 1.0 / length(uCenter2);
+        float g = sqrt(max(1.0 - depth, 0.0001)) * uEyeShift;
+        if (uDoppler > 0.5) g *= beaming(uVelocity2, -normalize(v));
+        color = starSurface(normalize(x - uCenter2), uSpinAxis2, uSpinZero2, uMagnetic2, g);
     } else if (uLook < 0.5) {
         float k = 1.0 - exp(-glow * uExposure * 2.0);
         color = heat(k) + background * (1.0 - k);
@@ -199,6 +332,14 @@ void main() {
     } else {
         color = background;
     }
+
+    // Field lines, beams and glare add their light on top, in the stars' color
+    float extra = field;
+    if (uGlare > 0.5) {
+        if (stop != 4 && uSurface > 0.0) extra += GLARE_GLOW * exp(-max(closest1, 0.0) / GLARE_REACH);
+        if (stop != 5 && uCompanion > 0.5) extra += GLARE_GLOW * exp(-max(closest2, 0.0) / GLARE_REACH);
+    }
+    color += (vec3(1.0) - color) * (vec3(1.0) - exp(-blackbody(40000.0) * extra * uExposure));
     gl_FragColor = vec4(color, 1.0);
 }
 )";

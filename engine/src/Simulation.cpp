@@ -13,7 +13,8 @@ namespace emma {
 // Loading and editing
 
 void Simulation::load(Preset preset, const SolarSnapshot* snapshot) {
-    Scenario scenario = makeScenario(preset, snapshot);
+    // Presets that start bodies on circular orbits need the relativity setting
+    Scenario scenario = makeScenario(preset, snapshot, gravity.relativity);
     world.bodies = std::move(scenario.bodies);
     world.time = 0.0;
     world.epoch = scenario.epoch;
@@ -29,6 +30,8 @@ void Simulation::load(Preset preset, const SolarSnapshot* snapshot) {
     integrator->bodiesChanged();
     checkIntegrator();
     ++world.changes;
+    radiated = 0.0;
+    restartWaves();
 }
 
 void Simulation::clear() {
@@ -36,6 +39,8 @@ void Simulation::clear() {
     flashes.clear();
     integrator->bodiesChanged();
     ++world.changes;
+    radiated = 0.0;
+    restartWaves();
 }
 
 void Simulation::addBody(double mass, const Vector3D& position, const Vector3D& velocity) {
@@ -48,12 +53,20 @@ void Simulation::addBody(const Body& body) {
     integrator->bodiesChanged();  // the integrator needs the new body's pull
     checkIntegrator();            // too many bodies for IAS15? switch to Verlet
     ++world.changes;
+    restartWaves();
 }
 
 void Simulation::setRelativity(double factor) {
     if (factor == gravity.relativity) return;
     gravity.relativity = factor;
     integrator->bodiesChanged();  // the forces changed, so work them out again
+}
+
+void Simulation::setRadiation(double factor) {
+    if (factor == gravity.radiation) return;
+    gravity.radiation = factor;
+    integrator->bodiesChanged();
+    restartWaves();
 }
 
 void Simulation::setIntegrator(std::unique_ptr<Integrator> next) {
@@ -79,12 +92,44 @@ void Simulation::limitStep(double maxDays) {
 
 void Simulation::step() {
     lastSubsteps = integrator->step(world, gravity, dt, [this] {
+        countWaves();  // before collisions, so the last piece before a merge counts in full
         if (resolveCollisions(world.bodies, flashes)) {
             integrator->forgetHistory();  // bodies were removed, so stored data no longer lines up
             ++world.changes;
+            restartWaves();  // a pair that merged sends out no more waves
         }
         world.recordTrails();  // after every piece, so trails stay smooth
     });
+}
+
+void Simulation::countWaves() {
+    const double power = gravity.wavePower(world.bodies);
+    const double h1 = powerTime - earlierTime;  // the piece before, days
+    const double h2 = world.time - powerTime;   // this piece, days
+    if (hasEarlier && h1 > 0.1 * h2 && h1 < 10.0 * h2) {
+        // Along the parabola through the ends of this piece and the end of the piece before. The
+        // power grows as r^-5 as an orbit shrinks, so the trapezoid rule's straight line between
+        // the two ends runs above it, by 1e-6 of the total over a 100 to 50 km inspiral
+        const double w0 = -h2 * h2 * h2 / (6.0 * h1 * (h1 + h2));
+        const double w1 = h2 * h2 / (6.0 * h1) + 0.5 * h2;
+        const double w2 = h2 * (2.0 * h2 + 3.0 * h1) / (6.0 * (h1 + h2));
+        radiated += w0 * earlierPower + w1 * powerBefore + w2 * power;
+    } else {
+        // No piece before, or one of a very different length: the power at both ends of this
+        // piece, averaged (the trapezoid rule)
+        radiated += 0.5 * (powerBefore + power) * h2;
+    }
+    earlierPower = powerBefore;
+    earlierTime = powerTime;
+    hasEarlier = true;
+    powerBefore = power;
+    powerTime = world.time;
+}
+
+void Simulation::restartWaves() {
+    powerBefore = gravity.wavePower(world.bodies);
+    powerTime = world.time;
+    hasEarlier = false;
 }
 
 void Simulation::updateEffects(float realDt) {
@@ -185,7 +230,7 @@ std::vector<Vector3D> Simulation::predictPath(const Vector3D& p, const Vector3D&
     horizon = std::clamp(horizon, 20.0 * dt, 500.0 * units::DAYS_PER_YEAR);
     const double hBase = horizon / STEPS;
     const double hMin = hBase / 1024.0;
-    const double eps2 = SOFTENING * SOFTENING;
+    const double eps2 = SOFTENING * SOFTENING;  // the new body has no radius yet
     const double gr = gravity.relativity * Gravity::RELATIVITY_PULL;  // same forces as the real bodies
 
     std::vector<Vector3D> pos(k), vel(k), acc(k), oldAcc(k);
@@ -205,7 +250,7 @@ std::vector<Vector3D> Simulation::predictPath(const Vector3D& p, const Vector3D&
         for (std::size_t i = 0; i < k; ++i) {
             for (std::size_t j = i + 1; j < k; ++j) {
                 const Vector3D d = pos[j] - pos[i];
-                const double r2 = d.lengthSquared() + eps2;
+                const double r2 = d.lengthSquared() + Gravity::softening2(radius[i], radius[j]);
                 const double s = units::G / (r2 * std::sqrt(r2)) + gr * (mass[i] + mass[j]) / (r2 * r2);
                 acc[i] += d * (s * mass[j]);
                 acc[j] -= d * (s * mass[i]);

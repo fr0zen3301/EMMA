@@ -32,12 +32,17 @@ struct UiState {
     float sunSpeedKms = static_cast<float>(emma::galaxy::sunVelocityKms().magnitude());  // the Sun's speed there
     bool relativity = true;       // general relativity on or off
     float relativityScale = 1.f;  // how much to exaggerate it (1 = real)
+    bool waves = true;            // gravitational waves drain orbits (with relativity on)
+    float wavesScale = 1.f;       // how much to exaggerate them (1 = real)
     int holeLook = 0;             // 0 = Sgr A*'s real gas, 1 = a thin disk, 2 = nothing
     bool holeBendLight = true;
     bool holeDoppler = true;
     float holeBrightness = 0.f;   // log2 of the exposure
     bool neutronBendLight = true; // a neutron star's light bends round it
     bool neutronSpin = true;      // the drawn neutron star turns
+    bool neutronDoppler = true;   // a moving neutron star looks brighter coming toward you
+    bool fieldLines = false;      // draw neutron stars' field lines and beams, a diagram
+    bool glare = false;           // add a camera's glare round neutron stars
 
     bool resetRequested = false;
     bool resetViewRequested = false;
@@ -61,6 +66,8 @@ struct Stats {
     bool canRetry = false;       // the download failed; offer to try again
     double sunTravelled = 0.0;   // AU the Sun has moved through the Galaxy
     double clockSlowdown = -1.0; // how slow a clock runs at the middle of the view; -1 for none
+    bool clockInBody = false;    // that clock is inside a body, counted as if its density were even
+    double wavesCarried = 0.0;   // energy gravitational waves carried off since the drift's start (fraction)
 };
 
 namespace ui {

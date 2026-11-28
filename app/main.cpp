@@ -112,6 +112,8 @@ int main(int argc, char** argv) {
         clock.reset();
         clock.timeScale = sim.suggestedTimeScale();
         clock.live = preset == Preset::SolarSystem;  // the solar system starts in real time
+        // The merger scene shows the field lines, like the pictures people know
+        if (preset == Preset::NeutronStarMerger) state.fieldLines = true;
     };
     auto describeStart = [&]() -> std::string {
         if (!solarStart) return "Mean orbits for 1 January 2000.";
@@ -156,8 +158,10 @@ int main(int argc, char** argv) {
     float energyTimer = ENERGY_REFRESH;  // check on the first frame
     unsigned long long baselineChange = ~0ull;
     double clockSlowdown = -1.0;  // for the sidebar's clock readout
+    bool clockInBody = false;     // the readout's clock is inside a body
     double neutronTurns = 0.0;    // how far the drawn neutron stars have turned, in turns
     double baseEnergy = 0.0, energyDrift = 0.0, momentumDrift = 0.0;
+    double baseRadiated = 0.0, wavesCarried = 0.0;  // energy carried off by gravitational waves
     Vector3D baseMomentum;
     std::vector<float> driftHistory;
 
@@ -395,6 +399,8 @@ int main(int argc, char** argv) {
         stats.canRetry = canRetry && !fetch.valid();
         stats.sunTravelled = state.sunSpeedKms * units::KMS_TO_AU_PER_DAY * sim.time();
         stats.clockSlowdown = clockSlowdown;
+        stats.clockInBody = clockInBody;
+        stats.wavesCarried = wavesCarried;
         // Which black hole Go to jumps to
         bool anyHole = sim.preset() == Preset::SolarSystem;
         std::string holeTarget = anyHole ? ui::SGR_A : "";
@@ -407,6 +413,18 @@ int main(int argc, char** argv) {
                         holeTarget.empty() ? nullptr : holeTarget.c_str(), SIDEBAR_WIDTH, height - STATUS_HEIGHT);
         ui::drawStatusBar(sim, camera, frame, mouse, clock, height - STATUS_HEIGHT, width, STATUS_HEIGHT);
 
+        // Before any preset loads, since the merger scene starts its pair circular for these settings
+        const double relativity = state.relativity ? static_cast<double>(state.relativityScale) : 0.0;
+        if (relativity != sim.relativity()) {
+            sim.setRelativity(relativity);
+            baselineChange = ~0ull;  // the energy changes too, so restart the drift readout
+        }
+        const double radiation = state.relativity && state.waves ? static_cast<double>(state.wavesScale) : 0.0;
+        if (radiation != sim.radiation()) {
+            sim.setRadiation(radiation);
+            baselineChange = ~0ull;
+        }
+
         if (state.presetRequested >= 0) {
             loadPreset(static_cast<Preset>(state.presetRequested));
             state.presetRequested = -1;
@@ -416,11 +434,6 @@ int main(int argc, char** argv) {
             else sim.setIntegrator(std::make_unique<VerletIntegrator>());
             state.integratorRequested = -1;
             baselineChange = ~0ull;
-        }
-        const double relativity = state.relativity ? static_cast<double>(state.relativityScale) : 0.0;
-        if (relativity != sim.relativity()) {
-            sim.setRelativity(relativity);
-            baselineChange = ~0ull;  // the energy changes too, so restart the drift readout
         }
         if (state.resetRequested) {
             loadPreset(sim.preset());
@@ -529,15 +542,19 @@ int main(int argc, char** argv) {
         energyTimer += frameDt;
         if (energyTimer >= ENERGY_REFRESH) {
             energyTimer = 0.f;
-            const double energy = sim.totalEnergy();
+            // The energy gravitational waves carried off is counted back in, so their drain
+            // doesn't look like the integrator's error
+            const double energy = sim.totalEnergy() + sim.radiatedEnergy();
             const Vector3D momentum = sim.angularMomentum();
             if (sim.changeCount() != baselineChange) {  // bodies changed: start a new baseline
                 baselineChange = sim.changeCount();
                 baseEnergy = energy;
                 baseMomentum = momentum;
+                baseRadiated = sim.radiatedEnergy();
                 driftHistory.clear();
             }
             energyDrift = baseEnergy != 0.0 ? (energy - baseEnergy) / std::abs(baseEnergy) : 0.0;
+            wavesCarried = baseEnergy != 0.0 ? (sim.radiatedEnergy() - baseRadiated) / std::abs(baseEnergy) : 0.0;
             const double baseMomentumSize = baseMomentum.magnitude();
             momentumDrift = baseMomentumSize > 0.0 ? (momentum - baseMomentum).magnitude() / baseMomentumSize : 0.0;
             driftHistory.push_back(static_cast<float>(energyDrift));
@@ -581,12 +598,13 @@ int main(int argc, char** argv) {
                 traced = k;
             }
         }
-        // A neutron star that looks bigger than every hole is ray traced instead, and then left
-        // out when the bodies are drawn
-        int tracedStar = -1;
+        // A neutron star that looks bigger than every hole is ray traced instead, with the
+        // nearest other neutron star if it's close, and both are then left out when the bodies are drawn
+        const std::vector<Body>& all = sim.getBodies();
+        int tracedStar = -1, companionStar = -1;
         double starPixels = -1.0;
-        for (std::size_t i = 0; i < sim.getBodies().size(); ++i) {
-            const Body& b = sim.getBodies()[i];
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            const Body& b = all[i];
             if (!b.isNeutronStar()) continue;
             const double px = Renderer::neutronStarPixels(camera, frame.place(b.position), b.mass, b.radius);
             if (px > starPixels) {
@@ -595,12 +613,39 @@ int main(int argc, char** argv) {
             }
         }
         if (tracedStar >= 0 && starPixels > biggest) {
-            const Body& b = sim.getBodies()[static_cast<std::size_t>(tracedStar)];
-            const Renderer::NeutronStarSight star{frame.place(b.position), b.mass, b.radius,
-                                                  galaxy::fromEcliptic(b.spinAxis), neutronTurns,
-                                                  state.neutronBendLight};
-            if (renderer.drawNeutronStar(window, camera, frame, star)) traced = sights.size();  // no hole is traced
-            else tracedStar = -1;
+            const Body& b = all[static_cast<std::size_t>(tracedStar)];
+            double nearest = Renderer::NEUTRON_PAIR_REACH * b.radius;
+            for (std::size_t i = 0; i < all.size(); ++i) {
+                if (static_cast<int>(i) == tracedStar || !all[i].isNeutronStar()) continue;
+                const double d = (all[i].position - b.position).magnitude();
+                if (d < nearest) {
+                    nearest = d;
+                    companionStar = static_cast<int>(i);
+                }
+            }
+            auto starSight = [&frame](const Body& s) {
+                return Renderer::NeutronStarSight::Star{frame.place(s.position), s.mass, s.radius,
+                                                        galaxy::fromEcliptic(s.spinAxis),
+                                                        galaxy::fromEcliptic(s.velocity)};
+            };
+            // The star earlier in the list always goes first. Swapping them as the pair turns would
+            // count as a change of view, dropping the picture to half resolution, and would jump
+            // each star's drawn turn by half a turn
+            if (companionStar >= 0 && companionStar < tracedStar) std::swap(tracedStar, companionStar);
+            Renderer::NeutronStarSight sight;
+            sight.first = starSight(all[static_cast<std::size_t>(tracedStar)]);
+            if (companionStar >= 0) sight.second = starSight(all[static_cast<std::size_t>(companionStar)]);
+            sight.turns = neutronTurns;
+            sight.bendLight = state.neutronBendLight;
+            sight.doppler = state.neutronDoppler;
+            sight.fieldLines = state.fieldLines;
+            sight.glare = state.glare;
+            if (renderer.drawNeutronStar(window, camera, frame, sight)) {
+                traced = sights.size();  // no hole is traced
+            } else {
+                tracedStar = -1;
+                companionStar = -1;
+            }
         } else {
             tracedStar = -1;
         }
@@ -629,15 +674,18 @@ int main(int argc, char** argv) {
                 const Body& b = bodies[heaviest[k]];
                 masses.push_back(sheet::Mass{frame.place(b.position), b.mass, b.radius});
             }
-            const double psi = renderer.drawGrid(window, camera, masses, static_cast<double>(state.gridDepth));
-            clockSlowdown = masses.empty() ? -1.0 : sheet::clockSlowdown(psi);
+            renderer.drawGrid(window, camera, masses, static_cast<double>(state.gridDepth));
+            // The readout counts the body the middle of the view is in, or nearest to, exactly
+            clockSlowdown = masses.empty() ? -1.0 : sheet::clockSlowdownAt(masses, camera.target);
+            clockInBody = sheet::insideBody(masses, camera.target);
         } else if (state.showGrid) {
             renderer.drawGrid(window, camera);
         }
         if (state.showTrails) renderer.drawTrails(window, camera, frame, sim.getBodies());
         // Surfaces turn with the date (year 2000 if there's no calendar)
         renderer.drawBodies(window, camera, frame, sim.getBodies(),
-                            sim.hasCalendar() ? sim.epoch() + sim.time() : units::J2000_JD, tracedStar);
+                            sim.hasCalendar() ? sim.epoch() + sim.time() : units::J2000_JD, tracedStar,
+                            companionStar);
         renderer.drawFlashes(window, camera, frame, sim.flashes);
         if (frame.galactic && frame.velocity.lengthSquared() > 0.0) {
             // An arrow showing which way the solar system is heading

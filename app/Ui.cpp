@@ -64,8 +64,9 @@ void hint(const char* text) {
     ImGui::PopStyleColor();
 }
 
-// Says in words how slow a clock runs at the middle of the view, for the bent grid
-std::string clockLine(double lag) {
+// Says in words how slow a clock runs at the middle of the view, for the bent grid. inBody: the
+// clock is inside a body, which is counted as if its density were even
+std::string clockLine(double lag, bool inBody) {
     if (lag >= 1.0) return "A clock here has stopped: this is at or inside a horizon. Not to scale.";
     const double seconds = lag * units::DAYS_PER_YEAR * units::SECONDS_PER_DAY;  // lost in a year
     const std::string amount = lag >= 1e-3 ? printf_string("%.1f%%", 100.0 * lag) : printf_string("%.1e", lag);
@@ -74,7 +75,10 @@ std::string clockLine(double lag) {
     else if (seconds >= 1.0) yearly = printf_string("%.2f s", seconds);
     else if (seconds >= 1e-3) yearly = printf_string("%.2f ms", seconds * 1e3);
     else yearly = printf_string("%.2f microseconds", seconds * 1e6);
-    return "A clock here runs " + amount + " slow: " + yearly + " a year. Not to scale.";
+    std::string line = "A clock here runs " + amount + " slow: " + yearly + " a year.";
+    // Real bodies are denser at the center than an even ball, so a real clock there runs slower still
+    if (inBody) line += " Inside a body, as if its density were even: the real clock runs slower.";
+    return line + " The sheet is not to scale.";
 }
 
 // A tooltip for the last control
@@ -337,7 +341,7 @@ void viewTab(UiState& st, const Stats& stats, Preset preset, const std::vector<B
         const std::string deep = printf_string("%.0f%%%%", 100.0 * static_cast<double>(st.gridDepth));
         ImGui::SliderFloat("##griddepth", &st.gridDepth, 0.05f, 0.5f, deep.c_str(), ImGuiSliderFlags_NoRoundToFormat);
         tip("How deep the dips are drawn, as a share of the view");
-        if (stats.clockSlowdown >= 0.0) hint(clockLine(stats.clockSlowdown).c_str());
+        if (stats.clockSlowdown >= 0.0) hint(clockLine(stats.clockSlowdown, stats.clockInBody).c_str());
         ImGui::Unindent();
     }
 
@@ -382,6 +386,18 @@ void physicsTab(UiState& st, const Stats& stats, const char* integratorName) {
         ImGui::SliderFloat("##relativity", &st.relativityScale, 1.f, 100.f, boost.c_str(),
                            ImGuiSliderFlags_Logarithmic);
         tip("1x is real. Raise it to see orbits turn");
+        ImGui::Checkbox("Gravitational waves", &st.waves);
+        tip("Orbits lose energy to gravitational waves and shrink. Only tight, fast pairs like two neutron "
+            "stars notice");
+        if (st.waves) {
+            ImGui::Indent();
+            rowLabel("Exaggerate");
+            ImGui::SetNextItemWidth(-1.f);
+            const std::string faster = printf_string("%.0fx", static_cast<double>(st.wavesScale));
+            ImGui::SliderFloat("##waves", &st.wavesScale, 1.f, 1e6f, faster.c_str(), ImGuiSliderFlags_Logarithmic);
+            tip("1x is real. Raise it to make a wider pair spiral in");
+            ImGui::Unindent();
+        }
         ImGui::Unindent();
     }
 
@@ -396,6 +412,12 @@ void physicsTab(UiState& st, const Stats& stats, const char* integratorName) {
     ImGui::TextUnformatted("Momentum drift");
     ImGui::SameLine(column);
     ImGui::TextColored(driftColor(stats.momentumDrift), "%+.1e", stats.momentumDrift);
+    if (stats.wavesCarried > 0.0) {
+        ImGui::TextUnformatted("Carried by waves");
+        ImGui::SameLine(column);
+        ImGui::TextDisabled("%.1e", stats.wavesCarried);
+        tip("Energy gravitational waves have carried off. The energy drift counts it back in");
+    }
     if (stats.driftHistory && !stats.driftHistory->empty()) {
         float scale = 1e-12f;
         for (float v : *stats.driftHistory) scale = std::max(scale, std::abs(v));
@@ -434,6 +456,7 @@ void blackHoleTab(UiState& st, Preset preset, const char* holeName) {
 
 // The Neutron stars tab: how they look up close
 void neutronStarTab(UiState& st, const char* starName) {
+    const ImGuiStyle& style = ImGui::GetStyle();
     if (starName) {
         const std::string go = std::string("Go to ") + starName;
         if (ImGui::Button(go.c_str(), ImVec2(-FLT_MIN, 0.f))) st.goToNeutronRequested = true;
@@ -441,10 +464,19 @@ void neutronStarTab(UiState& st, const char* starName) {
     }
     ImGui::Checkbox("Bend light", &st.neutronBendLight);
     tip("Off, light goes straight and you see half of it at most. On, gravity bends light from round the back into view");
+    ImGui::SameLine(style.WindowPadding.x + LABEL_WIDTH + 20.f);
+    ImGui::Checkbox("Doppler", &st.neutronDoppler);
+    tip("A star moving toward you looks brighter, one moving away dimmer");
     ImGui::Checkbox("Turn", &st.neutronSpin);
     tip("Turn the drawn star, slowed down");
-    hint("Up close, the biggest-looking one is ray traced. It's drawn turning once every 2 s. The first pulsar "
-         "found turns once every 1.337 s, the fastest 716 times a second.");
+    ImGui::SameLine(style.WindowPadding.x + LABEL_WIDTH + 20.f);
+    ImGui::Checkbox("Glare", &st.glare);
+    tip("The glow a camera or an eye spreads round something bright. The star itself has no glowing atmosphere");
+    ImGui::Checkbox("Field lines (a diagram)", &st.fieldLines);
+    tip("The shape of the magnetic field, and the pulsar beams along its axis. A field has no color and the "
+        "beams are radio waves, so nobody could see either");
+    hint("Up close, the biggest-looking one is ray traced, with a second one if it's close. It's drawn turning "
+         "once every 2 s. The first pulsar found turns once every 1.337 s, the fastest 716 times a second.");
 }
 
 } // namespace
@@ -484,11 +516,17 @@ void drawSidebar(UiState& st, emma::Clock& clock, const Stats& stats, Preset pre
         if (toggleChip("Real time", clock.live, -FLT_MIN) && clock.live) clock.paused = false;
         tip("Run at one second per second, matching your clock");
     }
+    // The slider moves the speed's power of ten, from 0.1 ms a second to 10 years a second.
+    // ImGui's own logarithmic slider can't go this low: it treats anything under 0.001 as zero
+    constexpr double SLOWEST = 1e-4 / units::SECONDS_PER_DAY;  // days a second
+    constexpr double FASTEST = 3650.0;
     ImGui::SetNextItemWidth(-1.f);
     const std::string rate = clock.live ? std::string("Real time") : formatRate(clock.timeScale);
-    float scale = static_cast<float>(clock.timeScale);
-    if (ImGui::SliderFloat("##timescale", &scale, 0.1f, 3650.f, rate.c_str(), ImGuiSliderFlags_Logarithmic)) {
-        clock.timeScale = static_cast<double>(scale);
+    float power = static_cast<float>(std::log10(std::clamp(clock.timeScale, SLOWEST, FASTEST)));
+    if (ImGui::SliderFloat("##timescale", &power, static_cast<float>(std::log10(SLOWEST)),
+                           static_cast<float>(std::log10(FASTEST)), rate.c_str(),
+                           ImGuiSliderFlags_NoRoundToFormat | ImGuiSliderFlags_NoInput)) {
+        clock.timeScale = std::pow(10.0, static_cast<double>(power));
         clock.live = false;  // picking a speed leaves real time
     }
     tip("How fast time runs");
@@ -501,7 +539,9 @@ void drawSidebar(UiState& st, emma::Clock& clock, const Stats& stats, Preset pre
     }
 
     // The system, with Reset beside it
-    static const char* const names[] = {"Solar system", "Alpha Centauri", "Sgr A* and the S-stars", "Empty space"};
+    // In Preset's order, so an entry's place in the list is its preset's number
+    static const char* const names[] = {"Solar system", "Alpha Centauri", "Sgr A* and the S-stars",
+                                        "Neutron star merger", "Empty space"};
     constexpr float RESET_WIDTH = 56.f;
     int current = static_cast<int>(preset);
     ImGui::SetNextItemWidth(-(RESET_WIDTH + style.ItemSpacing.x));
@@ -518,6 +558,10 @@ void drawSidebar(UiState& st, emma::Clock& clock, const Stats& stats, Preset pre
         break;
     case Preset::AlphaCentauri: hint("Two Sun-like stars on an 80-year orbit."); break;
     case Preset::GalacticCenter: hint("Four stars around the Milky Way's black hole, from 2017."); break;
+    case Preset::NeutronStarMerger:
+        hint("GW170817's two neutron stars, 100 km apart. Gravitational waves bring them together in 0.4 s, "
+             "sooner with relativity's extra pull.");
+        break;
     case Preset::Empty: hint("Nothing yet. Click to add bodies."); break;
     }
     ImGui::Spacing();
@@ -579,6 +623,8 @@ void drawStatusBar(const Simulation& sim, const Camera& camera, const SceneFrame
                 const bool kpc = viewWidth >= AU_PER_KPC;
                 const double unit = kpc ? AU_PER_KPC : units::AU_PER_PARSEC;
                 ImGui::TextDisabled("Cursor %.3f, %.3f %s", w->x / unit, w->y / unit, kpc ? "kpc" : "pc");
+            } else if (viewWidth < 0.01) {  // formatDistance switches to km here too
+                ImGui::TextDisabled("Cursor %.1f, %.1f km", w->x * units::KM_PER_AU, w->y * units::KM_PER_AU);
             } else {
                 ImGui::TextDisabled("Cursor %.4f, %.4f AU", w->x, w->y);
             }
@@ -730,6 +776,16 @@ void drawBodyTooltip(const Simulation& sim, const Camera& camera, const SceneFra
     if (!made.empty()) ImGui::Text("Composition by mass: %s", made.c_str());
     const std::string layers = b.structure();
     if (!layers.empty()) ImGui::TextUnformatted(layers.c_str());
+    if (b.isNeutronStar()) {
+        // A second neutron star this close is ray traced in the same picture
+        for (const Body& o : bodies) {
+            if (&o == &b || !o.isNeutronStar()) continue;
+            if ((o.position - b.position).magnitude() < Renderer::NEUTRON_PAIR_REACH * b.radius) {
+                ImGui::TextDisabled("Drawn with the other star's pull added to its own, which is approximate between them");
+                break;
+            }
+        }
+    }
 
     const int hostIndex = sim.dominantBody(b.position, hit);
     if (hostIndex >= 0) {
@@ -781,7 +837,11 @@ std::string formatDistance(double au) {
 std::string formatRate(double daysPerSecond) {
     if (daysPerSecond >= units::DAYS_PER_YEAR) return printf_string("%.2f years/s", daysPerSecond / units::DAYS_PER_YEAR);
     if (daysPerSecond >= 1.0) return printf_string("%.1f days/s", daysPerSecond);
-    return printf_string("%.1f hours/s", daysPerSecond * 24.0);
+    const double seconds = daysPerSecond * units::SECONDS_PER_DAY;  // simulated seconds a second
+    if (seconds >= 3600.0) return printf_string("%.1f hours/s", seconds / 3600.0);
+    if (seconds >= 60.0) return printf_string("%.1f minutes/s", seconds / 60.0);
+    if (seconds >= 1.0) return printf_string("%.1f s/s", seconds);
+    return printf_string("%.2f ms/s", seconds * 1e3);
 }
 
 std::string formatDuration(double days) {
@@ -790,7 +850,10 @@ std::string formatDuration(double days) {
     const double seconds = days * units::SECONDS_PER_DAY;
     if (seconds >= 3600.0) return printf_string("%.1f hours", seconds / 3600.0);
     if (seconds >= 60.0) return printf_string("%.1f minutes", seconds / 60.0);
-    return printf_string("%.3f s", seconds);
+    if (seconds >= 0.1) return printf_string("%.3f s", seconds);
+    if (seconds <= 0.0) return "0 s";
+    if (seconds >= 1e-3) return printf_string("%.2f ms", seconds * 1e3);
+    return printf_string("%.2f microseconds", seconds * 1e6);
 }
 
 }
