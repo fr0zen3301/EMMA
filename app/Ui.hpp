@@ -38,6 +38,9 @@ struct UiState {
     bool holeBendLight = true;
     bool holeDoppler = true;
     float holeBrightness = 0.f;   // log2 of the exposure
+    float skyBrightness = 1.f;    // the background sky: 1 = as converted, 0 = off
+    bool skyNames = false;        // names of galaxies, nebulae and bright stars on the sky
+    bool sunSkyEverywhere = false;  // the sky as seen from the Sun, wherever the camera is
     bool neutronBendLight = true; // a neutron star's light bends round it
     bool neutronSpin = true;      // the drawn neutron star turns
     bool neutronDoppler = true;   // a moving neutron star looks brighter coming toward you
@@ -85,6 +88,8 @@ void drawSidebar(UiState& state, emma::Clock& clock, const Stats& stats, emma::P
 void drawStatusBar(const emma::Simulation& sim, const Camera& camera, const SceneFrame& frame, sf::Vector2f mouse,
                    const emma::Clock& clock, float y, float width, float height);
 void drawLabels(const Camera& camera, const SceneFrame& frame, const std::vector<emma::Body>& bodies);
+// Names of galaxies, nebulae and bright stars on the background sky, fainter than bodies' labels
+void drawSkyLabels(const Camera& camera, const SceneFrame& frame);
 void drawBodyTooltip(const emma::Simulation& sim, const Camera& camera, const SceneFrame& frame, sf::Vector2f mouse);
 // The body under a pixel, or -1. Black holes are found separately
 int bodyAt(const std::vector<emma::Body>& bodies, const Camera& camera, const SceneFrame& frame, sf::Vector2f at);

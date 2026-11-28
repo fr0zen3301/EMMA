@@ -135,12 +135,19 @@ Scenario solarSystem(const SolarSnapshot* snapshot) {
     return s;
 }
 
+// Alpha Centauri A and B, 1.3384 pc away (Kervella et al. 2016, A&A 594, A107), at right ascension
+// 14h 39m 35.9s, declination -60 50' 07" (sciencenotes.org's ten brightest stars)
+constexpr double ALPHA_CEN_PC = 1.3384;
+constexpr double ALPHA_CEN_RA_DEG = 15.0 * (14.0 + 39.0 / 60.0 + 35.9 / 3600.0);
+constexpr double ALPHA_CEN_DEC_DEG = -(60.0 + 50.0 / 60.0 + 7.0 / 3600.0);
+
 Scenario alphaCentauri() {
     Scenario s;
     s.step = 1.0;
     s.hasCalendar = false;
     s.viewRadius = 22.0;
     s.timeScale = 2.0 * units::DAYS_PER_YEAR;  // two years a second: one orbit in 40 s
+    s.placePc = galaxy::skyDirection(ALPHA_CEN_RA_DEG, ALPHA_CEN_DEC_DEG) * ALPHA_CEN_PC;
 
     // Start with the two stars at their closest
     const double mA = 1.0788, mB = 0.9092, total = mA + mB;
@@ -194,6 +201,7 @@ Scenario sgrAStars() {
     // The orbits are measured as seen from Earth, so the camera starts out looking from Earth too
     const galaxy::SkyFrame sky = galaxy::skyFrame(galaxy::SGR_A_RA, galaxy::SGR_A_DEC);
     s.lookDirection = sky.away;
+    s.placePc = galaxy::skyDirection(galaxy::SGR_A_RA / units::DEG, galaxy::SGR_A_DEC / units::DEG) * GRAVITY_R0_PC;
 
     // No spin, to match how the ray tracer draws it
     s.bodies.push_back(Body::blackHole("Sgr A*", "Supermassive black hole", GRAVITY_MASS, 0.0,
@@ -240,6 +248,9 @@ constexpr double GW170817_SECONDARY = 1.27;  // Msun
 constexpr double MERGER_START_KM = 100.0;
 constexpr double MERGER_VIEW_KM = 150.0;     // how much of the scene the camera shows
 constexpr double MERGER_VIEW_TILT = 30.0;    // degrees above the orbit the camera looks from
+// NGC 4993, GW170817's galaxy, 40 Mpc away. The direction isn't used: from that far, the Sun's
+// sky and its neighbors have all faded out
+constexpr double MERGER_DISTANCE_PC = 4.0e7;
 
 Scenario neutronStarMerger(double relativity) {
     Scenario s;
@@ -249,6 +260,7 @@ Scenario neutronStarMerger(double relativity) {
     const double tilt = MERGER_VIEW_TILT * units::DEG;
     s.lookDirection = Vector3D(0.0, std::cos(tilt), -std::sin(tilt));
     s.timeScale = 0.01 / units::SECONDS_PER_DAY;  // 0.01 s a second: the first orbits take about a second
+    s.placePc = Vector3D(0.0, 0.0, MERGER_DISTANCE_PC);
 
     const CircularPair pair(GW170817_PRIMARY, GW170817_SECONDARY, MERGER_START_KM / units::KM_PER_AU, relativity);
     s.bodies.push_back(

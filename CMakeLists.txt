@@ -56,6 +56,7 @@ add_library(emma_core STATIC
     engine/src/Presets.cpp
     engine/src/Clock.cpp
     engine/src/Body.cpp
+    engine/src/NeutronStar.cpp
     engine/src/Octree.cpp
     engine/src/Calendar.cpp
     engine/src/Horizons.cpp
@@ -101,7 +102,7 @@ foreach(test calendar horizons_parse horizons_reply j2000_start earth_year conse
              black_hole_doppler body_spin black_hole_horizon black_hole_swallow neutron_star_body
              neutron_star_grows neutron_star_collapse neutron_star_apparent_radius mercury_precession
              s2_precession pair_softening circular_pair peters_inspiral gw170817_band neutron_star_field_lines
-             neutron_star_merger)
+             neutron_star_merger sky_direction neutron_star_tides sky_elsewhere)
     add_test(NAME ${test} COMMAND physics_tests ${test})
 endforeach()
 
@@ -109,6 +110,8 @@ endforeach()
 add_executable(view_tests tests/view_tests.cpp)
 target_include_directories(view_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(view_tests PRIVATE emma_core SFML::Graphics)
+# Where the project folder is, so tests can find textures/sky.jpg from any working folder
+target_compile_definitions(view_tests PRIVATE EMMA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 foreach(test camera_round_trip camera_clip camera_zoom camera_pan camera_pick_misses camera_fit
              camera_galactic_scale sun_path sheet_clocks sheet_ball sheet_falling sheet_center_clock)
     add_test(NAME ${test} COMMAND view_tests ${test})

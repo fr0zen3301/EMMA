@@ -563,7 +563,21 @@ int main(int argc, char** argv) {
 
         // ------------------------------------------------------------------ drawing
         window.clear(Renderer::SPACE_COLOR);
-        renderer.drawStarfield(window, camera, frame);
+        // Where the camera sees the sky from: the scene's place in the Galaxy plus the camera's own
+        // place in the scene, measured from the Sun if the scene has one. Galactic, parsecs from the Sun
+        Vector3D observerPc;
+        bool sunIsBody = state.sunSkyEverywhere;
+        if (!state.sunSkyEverywhere) {
+            Vector3D origin;  // what the scene's place is measured to
+            for (const Body& b : sim.getBodies())
+                if (b.name == "Sun") {
+                    origin = frame.place(b.position);
+                    sunIsBody = true;
+                }
+            const Vector3D eye = camera.target + camera.eyeOffset();
+            observerPc = sim.placePc() + frame.toGalactic(eye - origin) / units::AU_PER_PARSEC;
+        }
+        renderer.drawStarfield(window, camera, frame, state.skyBrightness, observerPc, sunIsBody);
         // Black holes go first, since a ray-traced one covers the whole view
         std::vector<Renderer::BlackHoleSight> sights;
         if (sim.preset() == Preset::SolarSystem) {
@@ -730,6 +744,13 @@ int main(int argc, char** argv) {
             }
             if (dragging) ui::drawLaunchReadout(mouse, speed, angle);
         }
+
+        // Names on the sky, under the bodies' labels. Not while a ray-traced picture fills the view:
+        // there the sky is bent, and a name would point where something would be without the bending
+        const bool bentView =
+            tracedStar >= 0 || std::any_of(holes.begin(), holes.end(),
+                                           [](const Renderer::BlackHoleShot& h) { return h.rayTraced; });
+        if (state.skyNames && state.skyBrightness > 0.f && !bentView) ui::drawSkyLabels(camera, frame);
 
         if (state.showLabels) {
             ui::drawLabels(camera, frame, sim.getBodies());

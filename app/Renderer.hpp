@@ -68,12 +68,16 @@ public:
         BlackHoleSight hole;
     };
 
-    Renderer();
-
     // Where to look for the textures folder
     void setAssetFolder(const std::filesystem::path& exeDir) { assetFolder = exeDir; }
 
-    void drawStarfield(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame);
+    // Draws the sky behind everything, as seen from observerPc: where the camera is in the Galaxy,
+    // in parsecs from the Sun (Galactic). The far sky image fades out away from the Sun, and the
+    // stars within 100 pc are painted where they'd be from there. sunIsBody: the scene has the Sun
+    // as a body, so it isn't painted as a star too. brightness is the Sky slider, 1 as converted
+    // and 0 off; the ray tracer uses it too. Draws nothing if the sky can't be loaded
+    void drawStarfield(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame, float brightness,
+                       const emma::Vector3D& observerPc, bool sunIsBody);
     // Draws the grid. With masses and a sheetDepth above 0, it bends where clocks run slower.
     // Returns psi at the middle of the view, the wells added up (the clock readout counts the
     // nearest body exactly instead, with sheet::clockSlowdownAt)
@@ -115,14 +119,6 @@ public:
     static float screenRadius(double mass, double radiusAU, double pxPerAU);
 
 private:
-    // A background star, stored in both frames so it never needs converting
-    struct Star {
-        emma::Vector3D galactic;
-        emma::Vector3D ecliptic;
-        sf::Color color;
-        float size;
-    };
-
     // Adds a line between two points, cut off where it goes behind the camera
     void addSegment(const Camera& camera, emma::Vector3D a, emma::Vector3D b, sf::Color ca, sf::Color cb);
 
@@ -136,6 +132,7 @@ private:
         emma::Vector3D magnetic;   // its magnetic axis right now
         emma::Vector3D fieldRef;   // across the magnetic axis, where field line 0 lies
         emma::Vector3D velocity;   // as a fraction of c
+        double tide = 0.0;         // how much the other star stretches it, neutronstar::tidalStretch
     };
     // The one or two neutron stars in a ray-traced picture, and how they're drawn
     struct StarPicture {
@@ -156,8 +153,29 @@ private:
                         const BlackHoleLook& look, const emma::Vector3D& axis, const emma::Vector3D& eyeRs,
                         double distanceRs, const StarPicture* stars = nullptr);
     bool prepareRayTracing();
-    // Paints the starfield into one image of the whole sky
-    bool bakeSky();
+    // Loads the far sky image, the near stars and the sky shader, once. False if the sky can't be
+    // drawn. The ray tracer needs a map even then, so it gets a black one
+    bool prepareSky();
+    // Paints the sky as seen from observerPc into bakedSky, if it has changed enough to show since
+    // the last time (personal/sky-elsewhere-code.md)
+    void bakeSky(const emma::Vector3D& observerPc, bool sunIsBody);
+    // The sky map both shaders read: the baked one, or black if there's none
+    const sf::Texture& skyTexture() const;
+    // A file in the textures folder, next to the program or in the working folder
+    std::optional<std::filesystem::path> findTexture(const std::string& file) const;
+
+    // A star within 100 pc, painted into the sky from wherever the camera is
+    struct NearStar {
+        int hip = 0;                      // its Hipparcos number; 0 for the Sun
+        emma::Vector3D pc;                // Galactic, parsecs from the Sun
+        double absMag = 0.0;              // absolute V
+        float r = 1.f, g = 1.f, b = 1.f;  // its color, averaging 1
+    };
+    // How the sky image drew a star of magnitude v: its light and peak, as light, not 8-bit values
+    struct StarLook {
+        double v, light, peak;
+    };
+    StarLook lookFor(double magnitude) const;
 
     // A body's surface images from the textures folder (earth.jpg, earth_night.jpg, ...).
     // Loaded once, the first time they're needed
@@ -174,8 +192,6 @@ private:
     // A simple black hole without ray tracing: a black disc in a glowing ring
     void drawFlatBlackHole(sf::RenderTarget& target, sf::Vector2f at, float radius, double spinX, double spinY) const;
 
-    std::vector<Star> sky;
-    sf::VertexArray stars{sf::PrimitiveType::Triangles};
     sf::VertexArray lines{sf::PrimitiveType::Lines};
     std::vector<std::size_t> order;
     std::vector<std::size_t> drawn;
@@ -189,9 +205,24 @@ private:
     enum class TraceState { Untried, Ready, Failed };
     TraceState traceState = TraceState::Untried;
     sf::Shader blackHoleShader;
-    std::optional<sf::Texture> skyMap;
+    TraceState skyState = TraceState::Untried;
+    sf::Shader skyShader;
+    std::optional<sf::Texture> skyMap;   // a black map, for when there's no sky
+    float skyBrightness = 1.f;           // the Sky slider, kept from drawStarfield for the ray tracer
+    std::optional<sf::Texture> farSky;   // the sky image without the near stars
+    std::vector<NearStar> nearStars;
+    std::vector<StarLook> starLook;      // by magnitude, brightest first
+    sf::Texture starSpot;                // one star's soft spot, drawn at each star's size and color
+    sf::RenderTexture bakedSky;          // the sky from where the camera is, for both shaders
+    bool bakeReady = false;              // bakedSky has its size
+    bool bakedOnce = false;              // and has been painted
+    emma::Vector3D bakedFrom;            // where it was painted from
+    double bakedShare = -1.0;            // how much of the far image was in it
+    bool bakedSunIsBody = false;
+    double nearestPc = 1.0;              // the nearest star painted, last time
+    sf::Clock sinceBake;
     sf::RenderTexture traced;            // the last ray-traced picture
-    std::array<double, 20> traceKey{};   // the view it was drawn for
+    std::array<double, 21> traceKey{};   // the view it was drawn for
     std::array<double, 24> motionKey{};  // where the neutron stars in it were, and how far they'd turned
     bool tracedOnce = false;
     float tracedScale = 0.f;             // its resolution, as a fraction of full size

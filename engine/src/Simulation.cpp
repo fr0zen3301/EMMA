@@ -23,6 +23,7 @@ void Simulation::load(Preset preset, const SolarSnapshot* snapshot) {
     viewRadiusAU = scenario.viewRadius;
     lookAlong = scenario.lookDirection;
     timeScaleHint = scenario.timeScale;
+    place = scenario.placePc;
     currentPreset = preset;
     flashes.clear();
 

@@ -16,8 +16,16 @@ bool sweptContact(const Body& a, const Body& b) {
     const double mm = motion.lengthSquared();
     const double t = mm > 0.0 ? std::clamp(-start.dot(motion) / mm, 0.0, 1.0) : 0.0;
     const Vector3D closest = start + motion * t;
-    const double reach = a.radius + b.radius;
+    // Two neutron stars stretch each other, so their surfaces meet before their round radii would
+    const double reach = a.isNeutronStar() && b.isNeutronStar() ? neutronstar::contactDistanceAU(a.mass, b.mass)
+                                                                : a.radius + b.radius;
     return closest.lengthSquared() <= reach * reach;
+}
+
+// How far a body can reach along x, for the quick check: a neutron star a little further, since a
+// companion can stretch it
+double reachOf(const Body& b) {
+    return b.isNeutronStar() ? neutronstar::TIDAL_REACH * b.radius : b.radius;
 }
 
 void mergePair(std::vector<Body>& bodies, std::size_t a, std::size_t b, std::vector<MergeFlash>& flashes) {
@@ -79,8 +87,8 @@ bool resolveCollisions(std::vector<Body>& bodies, std::vector<MergeFlash>& flash
     spans.reserve(n);
     for (std::size_t i = 0; i < n; ++i) {
         const Body& b = bodies[i];
-        spans.push_back(Span{std::min(b.previousPosition.x, b.position.x) - b.radius,
-                             std::max(b.previousPosition.x, b.position.x) + b.radius, i});
+        spans.push_back(Span{std::min(b.previousPosition.x, b.position.x) - reachOf(b),
+                             std::max(b.previousPosition.x, b.position.x) + reachOf(b), i});
     }
     std::sort(spans.begin(), spans.end(), [](const Span& l, const Span& r) { return l.lo < r.lo; });
 

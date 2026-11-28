@@ -1118,6 +1118,108 @@ void testNeutronStarMerger() {
     CHECK(sim.radiatedEnergy() > 0.0, "no energy was counted as carried away by the waves");
 }
 
+void testSkyDirection() {
+    // Catalog positions turned into Galactic longitude and latitude. Sirius at right ascension
+    // 101.287083 and declination -16.716111 is at l = 227.230, b = -8.890. The Large Magellanic
+    // Cloud at 5h 23m 34.5s, -69 45' 22" (Sky & Telescope) is at l = 280.5, b = -32.9 (NED)
+    auto toLB = [](const Vector3D& d, double& l, double& b) {
+        l = std::fmod(std::atan2(d.y, d.x) / units::DEG + 360.0, 360.0);
+        b = std::asin(std::clamp(d.z, -1.0, 1.0)) / units::DEG;
+    };
+    double l = 0.0, b = 0.0;
+    const Vector3D sirius = galaxy::skyDirection(101.287083, -16.716111);
+    toLB(sirius, l, b);
+    std::printf("  Sirius: l = %.3f, b = %.3f\n", l, b);
+    CHECK(std::abs(sirius.magnitude() - 1.0) < 1e-9, "the direction's length is %.12f, not 1", sirius.magnitude());
+    CHECK(std::abs(l - 227.230) < 0.01 && std::abs(b + 8.890) < 0.01,
+          "Sirius is at l = %.3f, b = %.3f, expected 227.230, -8.890", l, b);
+
+    const Vector3D lmc = galaxy::skyDirection(15.0 * (5.0 + 23.0 / 60.0 + 34.5 / 3600.0),
+                                              -(69.0 + 45.0 / 60.0 + 22.0 / 3600.0));
+    toLB(lmc, l, b);
+    std::printf("  Large Magellanic Cloud: l = %.2f, b = %.2f\n", l, b);
+    CHECK(std::abs(l - 280.5) < 0.1 && std::abs(b + 32.9) < 0.1,
+          "the Large Magellanic Cloud is at l = %.2f, b = %.2f, expected 280.5, -32.9", l, b);
+}
+
+void testSkyElsewhere() {
+    // Each scene's place in the Galaxy. Alpha Centauri is 1.3384 pc away (Kervella et al. 2016) at
+    // l = 315.8, b = -0.7 (Spektrum's table of the brightest stars). Sgr A* is GRAVITY's 8,277 pc
+    // away, at the Galactic center: l and b within 0.2 degrees of 0
+    auto toLB = [](const Vector3D& d, double& l, double& b) {
+        const Vector3D u = d.normalized();
+        l = std::fmod(std::atan2(u.y, u.x) / units::DEG + 360.0, 360.0);
+        b = std::asin(std::clamp(u.z, -1.0, 1.0)) / units::DEG;
+    };
+    double l = 0.0, b = 0.0;
+    Simulation sim;
+    sim.load(Preset::AlphaCentauri);
+    const Vector3D alpha = sim.placePc();
+    toLB(alpha, l, b);
+    std::printf("  Alpha Centauri: %.4f pc away at l = %.2f, b = %.2f\n", alpha.magnitude(), l, b);
+    CHECK(std::abs(alpha.magnitude() - 1.3384) < 1e-9, "Alpha Centauri is %.6f pc away, expected 1.3384",
+          alpha.magnitude());
+    CHECK(std::abs(l - 315.8) < 0.1 && std::abs(b + 0.7) < 0.1, "Alpha Centauri is at l = %.2f, b = %.2f", l, b);
+
+    // From there the Sun is magnitude 4.83 + 5 log10(0.13384) = 0.46
+    const double sun = galaxy::apparentMagnitude(4.83, alpha.magnitude());
+    std::printf("  the Sun from Alpha Centauri: magnitude %.3f\n", sun);
+    CHECK(std::abs(sun - 0.463) < 0.002, "the Sun from Alpha Centauri is magnitude %.3f, expected 0.463", sun);
+
+    sim.load(Preset::GalacticCenter);
+    const Vector3D center = sim.placePc();
+    toLB(center, l, b);
+    std::printf("  Sgr A*: %.0f pc away at l = %.3f, b = %.3f\n", center.magnitude(), l, b);
+    CHECK(std::abs(center.magnitude() - 8277.0) < 1e-6, "Sgr A* is %.1f pc away, expected 8277", center.magnitude());
+    CHECK((l < 0.2 || l > 359.8) && std::abs(b) < 0.2, "Sgr A* is at l = %.3f, b = %.3f, expected near 0, 0", l, b);
+
+    sim.load(Preset::SolarSystem);
+    CHECK(sim.placePc().magnitude() == 0.0, "the solar system isn't at the Sun");
+
+    // The sky image: all of it within 100 pc, half at 500, none past 900
+    const double full = galaxy::skyImageShare(50.0), half = galaxy::skyImageShare(500.0);
+    const double none = galaxy::skyImageShare(900.0), far = galaxy::skyImageShare(8277.0);
+    std::printf("  sky image: %.3f at 50 pc, %.3f at 500, %.3f at 900, %.3f at 8277\n", full, half, none, far);
+    CHECK(full == 1.0 && std::abs(half - 0.5) < 1e-12 && none == 0.0 && far == 0.0,
+          "the sky image's share is %.3f, %.3f, %.3f, %.3f at 50, 500, 900, 8277 pc", full, half, none, far);
+}
+
+void testNeutronStarTides() {
+    // Landry & Poisson (2014): as the compactness goes to 0, Gamma1 and Gamma2 go to 1, Newton's
+    // h2 = 1 + 2 k2, and their small-C series start 1 - 3C + 4C^2 and 1 + 2C + (51/14) C^2 (eq. 1.3).
+    // A black hole, C = 1/2 with k2 = 0, has h2 = 1/4 (eq. 1.4)
+    using namespace neutronstar;
+    // At C = 0.005 the series' next terms are under 1e-6
+    const double small = 0.005;
+    const double g1 = surfaceGamma1(small), g2 = surfaceGamma2(small);
+    const double series1 = 1.0 - 3.0 * small + 4.0 * small * small;
+    const double series2 = 1.0 + 2.0 * small + 51.0 / 14.0 * small * small;
+    std::printf("  at C = 0.005: Gamma1 %.8f (series %.8f), Gamma2 %.8f (series %.8f)\n", g1, series1, g2, series2);
+    CHECK(std::abs(g1 - series1) < 1e-5, "Gamma1(0.005) = %.8f, the small-C series gives %.8f", g1, series1);
+    CHECK(std::abs(g2 - series2) < 1e-5, "Gamma2(0.005) = %.8f, the small-C series gives %.8f", g2, series2);
+    CHECK(std::abs(surfaceGamma1(0.0) - 1.0) < 1e-12 && std::abs(surfaceGamma2(0.0) - 1.0) < 1e-12,
+          "at C = 0 Gamma1 is %.9f and Gamma2 %.9f, Newton's limit is 1", surfaceGamma1(0.0), surfaceGamma2(0.0));
+    const double hole = surfaceGamma1(0.5);
+    std::printf("  a black hole's h2: %.9f (Landry & Poisson: 1/4)\n", hole);
+    CHECK(std::abs(hole - 0.25) < 1e-12, "a black hole's h2 is %.9f, expected 0.25", hole);
+
+    // k2 from GW170817's Lambda = 190 at 1.4 Msun and EMMA's 12 km
+    const double c14 = compactness(1.4);
+    std::printf("  C(1.4 Msun) = %.4f, k2 = %.4f\n", c14, loveK2());
+    CHECK(std::abs(c14 - 0.1723) < 5e-4, "C at 1.4 Msun is %.4f, expected 0.1723", c14);
+    CHECK(std::abs(loveK2() - 0.0432) < 5e-4, "k2 is %.4f, expected 0.0432", loveK2());
+
+    // GW170817's pair: the stretched surfaces touch where d = R (2 + e1 + e2)
+    const double m1 = 1.46, m2 = 1.27;
+    const double d = contactDistanceAU(m1, m2);
+    const double e1 = tidalStretch(m1, m2, d), e2 = tidalStretch(m2, m1, d);
+    const double km = d * units::KM_PER_AU;
+    std::printf("  h2 %.3f and %.3f; they touch %.2f km apart, stretched %.1f%% and %.1f%%\n", surfaceLove(m1),
+                surfaceLove(m2), km, 100.0 * e1, 100.0 * e2);
+    CHECK(relative(d, RADIUS_AU * (2.0 + e1 + e2)) < 1e-9, "the contact distance doesn't solve d = R (2 + e1 + e2)");
+    CHECK(km > 24.0 && km < 27.0, "they touch %.2f km apart, expected a little over 24", km);
+}
+
 struct Test {
     const char* name;
     void (*run)();
@@ -1164,6 +1266,9 @@ const Test TESTS[] = {
     {"gw170817_band", testGw170817Band},
     {"neutron_star_field_lines", testNeutronStarFieldLines},
     {"neutron_star_merger", testNeutronStarMerger},
+    {"sky_direction", testSkyDirection},
+    {"neutron_star_tides", testNeutronStarTides},
+    {"sky_elsewhere", testSkyElsewhere},
 };
 
 }

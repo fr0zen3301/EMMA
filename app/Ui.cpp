@@ -1,5 +1,7 @@
 #include "Ui.hpp"
 #include "Renderer.hpp"
+#include "SkyLabels.hpp"
+#include "emma/Galaxy.hpp"
 #include "emma/BlackHole.hpp"
 #include "emma/Calendar.hpp"
 #include "emma/Constants.hpp"
@@ -345,6 +347,27 @@ void viewTab(UiState& st, const Stats& stats, Preset preset, const std::vector<B
         ImGui::Unindent();
     }
 
+    rowLabel("Sky");
+    ImGui::SetNextItemWidth(-1.f);
+    // The % is doubled because ImGui reads the label as a format, as for Depth above
+    const std::string sky = st.skyBrightness > 0.f
+                                ? printf_string("%.0f%%%%", 100.0 * static_cast<double>(st.skyBrightness))
+                                : std::string("Off");
+    ImGui::SliderFloat("##sky", &st.skyBrightness, 0.f, 1.f, sky.c_str(), ImGuiSliderFlags_NoRoundToFormat);
+    tip("The real sky, from NASA's Deep Star Maps and a map of the glowing hydrogen, seen from where the "
+        "camera is: the stars within 100 pc move, and far from the Sun the rest fades out. Lower it to see "
+        "what an eye sees");
+    if (st.skyBrightness > 0.f) {
+        ImGui::Indent();
+        ImGui::Checkbox("Names on the sky", &st.skyNames);
+        tip("Galaxies, nebulae and the brightest stars. Hidden while a black hole or neutron star bends the "
+            "view, since they'd point where things would be without the bending");
+        ImGui::Checkbox("Sun's sky everywhere", &st.sunSkyEverywhere);
+        tip("The sky as seen from the Sun, wherever the camera is. Off, the Galactic center and the merger have "
+            "black skies: from there our sky has faded out, and nobody has mapped theirs");
+        ImGui::Unindent();
+    }
+
     if (preset == Preset::SolarSystem) {
         ImGui::Checkbox("Galaxy view", &st.galaxyView);
         tip("Show the solar system moving through the Galaxy");
@@ -679,6 +702,24 @@ void drawLabels(const Camera& camera, const SceneFrame& frame, const std::vector
 
         const float r = Renderer::screenRadius(b.mass, b.radius, camera.pxPerAUAt(at));
         dl->AddText(ImVec2(p->x + r + 4.f, p->y - r - 14.f), color, b.name.c_str());
+    }
+}
+
+void drawSkyLabels(const Camera& camera, const SceneFrame& frame) {
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    const ImU32 color = ImGui::GetColorU32(ImVec4(0.66f, 0.70f, 0.82f, 0.6f));  // fainter than bodies' labels
+    for (const skylabels::Label& label : skylabels::LABELS) {
+        // A direction, not a place: in the scene's frame, at infinity
+        const Vector3D d = frame.fromGalactic(galaxy::skyDirection(label.raDeg, label.decDeg));
+        const std::optional<sf::Vector2f> p = camera.toScreenDirection(d);
+        if (!p || !camera.viewport.contains(*p)) continue;
+        if (label.spread) {
+            // Under the middle of a cloud, nebula or cluster, so the name doesn't cover it
+            const float w = ImGui::CalcTextSize(label.name).x;
+            dl->AddText(ImVec2(p->x - 0.5f * w, p->y + 8.f), color, label.name);
+        } else {
+            dl->AddText(ImVec2(p->x + 6.f, p->y - 8.f), color, label.name);  // beside a star
+        }
     }
 }
 

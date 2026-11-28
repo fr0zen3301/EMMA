@@ -1,6 +1,7 @@
 #pragma once
 #include "emma/Constants.hpp"
 #include "emma/Vector3D.hpp"
+#include <algorithm>
 #include <cmath>
 
 // The Galactic frame and the Sun's path around the Galaxy. In Galactic coordinates x points
@@ -15,6 +16,32 @@ constexpr double ICRS_TO_GALACTIC[3][3] = {
     {+0.4941094279, -0.4448296300, +0.7469822445},
     {-0.8676661490, -0.1980763734, +0.4559837762},
 };
+
+// A direction on the sky from its right ascension and declination in degrees (ICRS, J2000, the
+// way catalogs list them), as a unit vector in Galactic coordinates
+inline Vector3D skyDirection(double raDeg, double decDeg) {
+    const double ra = raDeg * units::DEG, dec = decDeg * units::DEG;
+    const Vector3D q(std::cos(dec) * std::cos(ra), std::cos(dec) * std::sin(ra), std::sin(dec));
+    // Each Galactic component is one row of the matrix times the direction
+    auto row = [](int i) { return Vector3D(ICRS_TO_GALACTIC[i][0], ICRS_TO_GALACTIC[i][1], ICRS_TO_GALACTIC[i][2]); };
+    return Vector3D(row(0).dot(q), row(1).dot(q), row(2).dot(q));
+}
+
+// How bright a star of absolute magnitude absMag looks from distancePc parsecs away:
+// m = M + 5 log10(d / 10 pc)
+inline double apparentMagnitude(double absMag, double distancePc) {
+    return absMag + 5.0 * std::log10(distancePc / 10.0);
+}
+
+// How much of the sky image, the sky seen from the Sun, still shows distancePc parsecs from the
+// Sun: all of it within 100 pc, none past 900 pc, the thick disk's scale height (Juric et al.
+// 2008), on a smooth curve between (personal/sky-elsewhere-draft.md)
+constexpr double SKY_IMAGE_FULL_PC = 100.0;
+constexpr double SKY_IMAGE_GONE_PC = 900.0;
+inline double skyImageShare(double distancePc) {
+    const double t = std::clamp((distancePc - SKY_IMAGE_FULL_PC) / (SKY_IMAGE_GONE_PC - SKY_IMAGE_FULL_PC), 0.0, 1.0);
+    return 1.0 - t * t * (3.0 - 2.0 * t);
+}
 
 constexpr double R0_KPC = 8.15;             // Sun to the Galactic center (Reid et al. 2019)
 constexpr double ORBIT_SPEED_KMS = 247.0;   // the Sun's speed around the Galaxy (Reid et al. 2019)

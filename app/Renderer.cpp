@@ -1,25 +1,43 @@
 #include "Renderer.hpp"
 #include "BlackHoleShader.hpp"
+#include "SkyShader.hpp"
 #include "SpacetimeSheet.hpp"
 #include "SurfaceShader.hpp"
 #include "emma/BlackHole.hpp"
 #include "emma/Galaxy.hpp"
+#include "emma/NeutronStar.hpp"
 #include "emma/Spin.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
 #include <limits>
 #include <numeric>
 #include <optional>
-#include <random>
+#include <sstream>
+#include <string>
+#include <vector>
 
 using namespace emma;
 
 namespace {
 
-constexpr int STAR_COUNT = 12000;  // stars spread over the whole sky
-constexpr int BAND_COUNT = 9000;   // extra stars along the Milky Way's band
+// The sky, in the textures folder, made by tools/make_sky.py (personal/real-sky-code.md and
+// personal/sky-elsewhere-code.md)
+constexpr const char* SKY_FILE = "sky.jpg";              // the whole sky from the Sun, used if the rest are missing
+constexpr const char* FAR_SKY_FILE = "sky_far.jpg";      // the sky without the stars within 100 pc
+constexpr const char* NEAR_STARS_FILE = "near_stars.csv";  // those stars, painted back from where the camera is
+constexpr const char* STAR_LOOK_FILE = "star_look.csv";  // how the image drew stars of each magnitude
+constexpr double STAR_SKIP_AU = 2000.0;   // a star closer than this to the camera is a body, or nearly
+constexpr double FAINTEST_STAR = 13.0;    // fainter stars aren't painted: the image's own limit
+constexpr double BAKE_SHIFT = 1e-3;       // paint again once the nearest star would move this many radians
+constexpr float BAKE_EVERY = 0.25f;       // seconds: at most this often while the camera moves
+constexpr double LOOK_WIDTH = 8192.0;     // texels across the map star_look.csv was measured on
+constexpr unsigned SPOT_SIZE = 64;        // px, the soft spot drawn for each star
+constexpr double SPOT_SIGMAS = 5.0;       // the spot reaches this many of its widths out, where it's dark
+constexpr double GAMMA = 2.2;             // light to screen values, as in make_sky.py
+
 constexpr int GRID_LINES = 20;     // grid lines on each side of the middle
 const sf::Color GRID_COLOR(120, 126, 165);
 constexpr int SHEET_PIECES = 4;    // pieces per cell when the grid bends, so it curves smoothly
@@ -30,7 +48,6 @@ constexpr double SHEET_EASE = 0.15;       // how quickly the depth adjusts, per 
 constexpr float HOLE_MARKER = 6.4f;        // px, the shadow's size when the hole is far away
 constexpr double TRACE_FROM_PX = 1.0;      // start ray tracing once the shadow is this many px
 constexpr float SETTLE_SECONDS = 0.25f;    // switch to full resolution after the view is still this long
-constexpr double SKY_FOCAL = 1050.0;       // px, used to size the stars in the sky image
 
 // Neutron stars, up close. The tilt and the caps' size are drawing choices: real pulsars have
 // all sorts of tilts, and the caps are drawn big enough to see
@@ -85,6 +102,50 @@ void drawDisc(sf::RenderTarget& target, sf::Vector2f at, float radius, sf::Color
     target.draw(disc);
 }
 
+// The image at half the width and height, each pixel the average of four
+sf::Image halved(const sf::Image& image) {
+    const sf::Vector2u size = image.getSize();
+    const unsigned w = std::max(1u, size.x / 2), h = std::max(1u, size.y / 2);
+    const std::uint8_t* in = image.getPixelsPtr();
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(w) * h * 4);
+    for (unsigned y = 0; y < h; ++y)
+        for (unsigned x = 0; x < w; ++x)
+            for (unsigned c = 0; c < 4; ++c) {
+                unsigned sum = 0;
+                for (unsigned dy = 0; dy < 2; ++dy)
+                    for (unsigned dx = 0; dx < 2; ++dx) {
+                        const unsigned sx = std::min(2 * x + dx, size.x - 1), sy = std::min(2 * y + dy, size.y - 1);
+                        sum += in[(static_cast<std::size_t>(sy) * size.x + sx) * 4 + c];
+                    }
+                out[(static_cast<std::size_t>(y) * w + x) * 4 + c] = static_cast<std::uint8_t>((sum + 2) / 4);
+            }
+    return sf::Image(sf::Vector2u(w, h), out.data());
+}
+
+// A CSV file of numbers, without its first line, the column names. A row that isn't all
+// numbers is skipped
+std::vector<std::vector<double>> readNumbers(const std::filesystem::path& path) {
+    std::vector<std::vector<double>> rows;
+    std::ifstream in(path);
+    std::string line;
+    if (!std::getline(in, line)) return rows;
+    while (std::getline(in, line)) {
+        std::vector<double> row;
+        std::stringstream fields(line);
+        std::string field;
+        bool ok = true;
+        while (ok && std::getline(fields, field, ',')) {
+            try {
+                row.push_back(std::stod(field));
+            } catch (...) {
+                ok = false;
+            }
+        }
+        if (ok && !row.empty()) rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
 // Rounds up to a tidy number: 1, 2 or 5 times a power of ten
 double niceStep(double raw) {
     const double decade = std::pow(10.0, std::floor(std::log10(raw)));
@@ -95,49 +156,207 @@ double niceStep(double raw) {
 
 }
 
-Renderer::Renderer() {
-    // Make the background stars: most spread evenly, the rest along the Milky Way.
-    // The fixed seed gives the same sky every time
-    std::mt19937 rng(1337u);
-    std::normal_distribution<double> axis(0.0, 1.0);  // for random directions
-    std::normal_distribution<double> latitude(0.0, 5.0 * units::DEG);  // how far Milky Way stars stray from its band
-    std::uniform_real_distribution<double> longitude(0.0, 2.0 * units::PI);
-    std::uniform_real_distribution<float> size(0.5f, 1.4f), bandSize(0.4f, 0.9f);
-    std::uniform_int_distribution<int> bright(60, 210), dim(35, 110), tint(0, 2);
-
-    auto add = [&](const Vector3D& galactic, int b, float s) {
-        sf::Color c(static_cast<std::uint8_t>(b), static_cast<std::uint8_t>(b), static_cast<std::uint8_t>(b));
-        switch (tint(rng)) {
-        case 0: c.b = static_cast<std::uint8_t>(std::min(255, b + 35)); break;  // hot, blue-white
-        case 1: c.r = static_cast<std::uint8_t>(std::min(255, b + 35)); break;  // cool, orange
-        default: break;
-        }
-        sky.push_back(Star{galactic, galaxy::toEcliptic(galactic), c, s});
-    };
-
-    sky.reserve(STAR_COUNT + BAND_COUNT);
-    for (int i = 0; i < STAR_COUNT; ++i) {
-        const double x = axis(rng), y = axis(rng), z = axis(rng);
-        const int b = bright(rng);
-        add(Vector3D(x, y, z).normalized(), b, size(rng));
+std::optional<std::filesystem::path> Renderer::findTexture(const std::string& file) const {
+    namespace fs = std::filesystem;
+    for (const fs::path& path : {fs::path("textures") / file, assetFolder / "textures" / file}) {
+        std::error_code ec;
+        if (fs::exists(path, ec)) return path;
     }
-    for (int i = 0; i < BAND_COUNT; ++i) {
-        const double l = longitude(rng), b = latitude(rng);
-        const int shade = dim(rng);
-        add(Vector3D(std::cos(b) * std::cos(l), std::cos(b) * std::sin(l), std::sin(b)), shade, bandSize(rng));
-    }
+    return std::nullopt;
 }
 
-void Renderer::drawStarfield(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame) {
-    stars.clear();
-    for (const Star& star : sky) {
-        const std::optional<sf::Vector2f> at = camera.toScreenDirection(frame.galactic ? star.galactic : star.ecliptic);
-        if (!at) continue;
-        const float x = at->x, y = at->y, s = star.size;
-        const sf::Vector2f p0(x - s, y - s), p1(x + s, y - s), p2(x + s, y + s), p3(x - s, y + s);
-        for (const sf::Vector2f& p : {p0, p1, p2, p0, p2, p3}) stars.append(sf::Vertex{p, star.color});
+bool Renderer::prepareSky() {
+    if (skyState != TraceState::Untried) return skyState == TraceState::Ready;
+    skyState = TraceState::Failed;
+
+    // A black map first, so the ray tracer always has something to read
+    sf::Texture black;
+    if (black.loadFromImage(sf::Image(sf::Vector2u(1u, 1u), sf::Color::Black))) skyMap = std::move(black);
+
+    // The sky without the near stars, which are painted back from where the camera is. Without
+    // their files, the whole sky image, as seen from the Sun wherever the camera is
+    const auto farPath = findTexture(FAR_SKY_FILE), nearPath = findTexture(NEAR_STARS_FILE),
+               lookPath = findTexture(STAR_LOOK_FILE);
+    const bool withStars = farPath && nearPath && lookPath;
+    const auto imagePath = withStars ? farPath : findTexture(SKY_FILE);
+    sf::Image image;
+    if (imagePath && image.loadFromFile(*imagePath)) {
+        // A graphics card that can't hold a texture 8192 wide gets it at half size, or less
+        while (image.getSize().x > sf::Texture::getMaximumSize()) image = halved(image);
+        sf::Texture texture;
+        if (texture.loadFromImage(image)) farSky = std::move(texture);
     }
-    target.draw(stars);
+    if (!farSky || !bakedSky.resize(farSky->getSize())) return false;
+    bakedSky.setSmooth(true);
+    bakedSky.setRepeated(true);  // longitude wraps around
+    bakeReady = true;
+
+    if (withStars) {
+        // near_stars.csv: hip, x, y, z (pc), absolute V, r, g, b. star_look.csv: V, light, peak
+        for (const std::vector<double>& row : readNumbers(*nearPath)) {
+            if (row.size() < 8) continue;
+            NearStar s;
+            s.hip = static_cast<int>(row[0]);
+            s.pc = Vector3D(row[1], row[2], row[3]);
+            s.absMag = row[4];
+            s.r = static_cast<float>(row[5]);
+            s.g = static_cast<float>(row[6]);
+            s.b = static_cast<float>(row[7]);
+            nearStars.push_back(s);
+        }
+        for (const std::vector<double>& row : readNumbers(*lookPath))
+            if (row.size() >= 3 && row[1] > 0.0 && row[2] > 0.0) starLook.push_back(StarLook{row[0], row[1], row[2]});
+        std::sort(starLook.begin(), starLook.end(), [](const StarLook& a, const StarLook& b) { return a.v < b.v; });
+        if (starLook.empty()) nearStars.clear();
+    }
+
+    // One star's soft spot: a bell curve, already put through the screen's curve the way the image
+    // is, reaching SPOT_SIGMAS of its widths out to each edge, where it's dark
+    std::vector<std::uint8_t> spot(static_cast<std::size_t>(SPOT_SIZE) * SPOT_SIZE * 4);
+    const double sigma = SPOT_SIZE / (2.0 * SPOT_SIGMAS);
+    for (unsigned y = 0; y < SPOT_SIZE; ++y)
+        for (unsigned x = 0; x < SPOT_SIZE; ++x) {
+            const double dx = x + 0.5 - 0.5 * SPOT_SIZE, dy = y + 0.5 - 0.5 * SPOT_SIZE;
+            const double light = std::exp(-(dx * dx + dy * dy) / (2.0 * sigma * sigma));
+            const auto v = static_cast<std::uint8_t>(255.0 * std::pow(light, 1.0 / GAMMA) + 0.5);
+            std::uint8_t* p = &spot[(static_cast<std::size_t>(y) * SPOT_SIZE + x) * 4];
+            p[0] = p[1] = p[2] = v;
+            p[3] = 255;
+        }
+    if (!starSpot.loadFromImage(sf::Image(sf::Vector2u(SPOT_SIZE, SPOT_SIZE), spot.data()))) nearStars.clear();
+    starSpot.setSmooth(true);
+
+    if (sf::Shader::isAvailable() && skyShader.loadFromMemory(SKY_SHADER, sf::Shader::Type::Fragment))
+        skyState = TraceState::Ready;
+    return skyState == TraceState::Ready;
+}
+
+const sf::Texture& Renderer::skyTexture() const {
+    return bakedOnce ? bakedSky.getTexture() : *skyMap;
+}
+
+Renderer::StarLook Renderer::lookFor(double magnitude) const {
+    // Between two rows, straight lines in the log of light and peak; past the ends, the end rows
+    if (magnitude <= starLook.front().v) return starLook.front();
+    if (magnitude >= starLook.back().v) return starLook.back();
+    std::size_t k = 1;
+    while (starLook[k].v < magnitude) ++k;
+    const StarLook& a = starLook[k - 1];
+    const StarLook& b = starLook[k];
+    const double t = (magnitude - a.v) / (b.v - a.v);
+    return StarLook{magnitude, a.light * std::pow(b.light / a.light, t), a.peak * std::pow(b.peak / a.peak, t)};
+}
+
+void Renderer::bakeSky(const Vector3D& observerPc, bool sunIsBody) {
+    // Paint again only when it would show: the far image's share changed, or the camera moved far
+    // enough to shift the nearest painted star by about a texel. A big jump, like a new scene, is
+    // painted at once; small moves at most every BAKE_EVERY seconds
+    const double share = galaxy::skyImageShare(observerPc.magnitude());
+    const double moved = (observerPc - bakedFrom).magnitude();
+    const bool changed = !bakedOnce || sunIsBody != bakedSunIsBody || std::abs(share - bakedShare) > 0.005 ||
+                         moved > BAKE_SHIFT * nearestPc;
+    if (!changed) return;
+    if (bakedOnce && moved < nearestPc && sinceBake.getElapsedTime().asSeconds() < BAKE_EVERY) return;
+
+    const sf::Vector2u size = bakedSky.getSize();
+    const float w = static_cast<float>(size.x), h = static_cast<float>(size.y);
+    bakedSky.clear(sf::Color::Black);
+
+    // The far image, upside down: in a texture painted this way the first row is the bottom of the
+    // picture, and the shaders read the first row as the north, the top of an image file
+    if (share > 0.0) {
+        sf::Sprite far(*farSky);
+        const sf::Vector2u farSize = farSky->getSize();
+        far.setScale(sf::Vector2f(w / static_cast<float>(farSize.x), -h / static_cast<float>(farSize.y)));
+        far.setPosition(sf::Vector2f(0.f, h));
+        const auto level = static_cast<std::uint8_t>(255.0 * share + 0.5);
+        far.setColor(sf::Color(level, level, level));
+        bakedSky.draw(far);
+    }
+
+    // The near stars, each as a soft spot as wide and bright as the image drew stars that bright
+    double nearest = std::numeric_limits<double>::infinity();
+    if (!nearStars.empty()) {
+        sf::VertexArray spots(sf::PrimitiveType::Triangles);
+        const float spotPx = static_cast<float>(SPOT_SIZE);
+        const double skipPc = STAR_SKIP_AU / units::AU_PER_PARSEC;
+        const double texelScale = w / LOOK_WIDTH;
+        auto encode = [](double light) {
+            return static_cast<std::uint8_t>(255.0 * std::pow(std::clamp(light, 0.0, 1.0), 1.0 / GAMMA) + 0.5);
+        };
+        for (const NearStar& s : nearStars) {
+            if (s.hip == 0 && sunIsBody) continue;
+            const Vector3D d = s.pc - observerPc;
+            const double pc = d.magnitude();
+            if (pc < skipPc) continue;
+            const double m = galaxy::apparentMagnitude(s.absMag, pc);
+            if (m > FAINTEST_STAR) continue;
+            nearest = std::min(nearest, pc);
+
+            // Its width from its light and peak: a bell curve's light is 2 pi sigma^2 times its peak
+            const StarLook look = lookFor(m);
+            const double sigma = std::clamp(std::sqrt(look.light / (2.0 * units::PI * look.peak)), 0.5, 8.0) * texelScale;
+            const Vector3D u = d / pc;
+            const double lon = std::atan2(u.y, u.x), lat = std::asin(std::clamp(u.z, -1.0, 1.0));
+            const float cx = static_cast<float>((lon / (2.0 * units::PI) + 0.5) * w);
+            const float cy = static_cast<float>((0.5 + lat / units::PI) * h);  // the north at the bottom, see above
+            const float hy = static_cast<float>(SPOT_SIGMAS * sigma);
+            // The map is stretched across by 1 / cos(latitude), so the spot is too
+            const float hx = std::min(static_cast<float>(SPOT_SIGMAS * sigma / std::max(std::cos(lat), 0.05)), 0.25f * w);
+            const sf::Color c(encode(look.peak * s.r), encode(look.peak * s.g), encode(look.peak * s.b));
+            auto add = [&](float x) {
+                const sf::Vertex a{{x - hx, cy - hy}, c, {0.f, 0.f}}, b{{x + hx, cy - hy}, c, {spotPx, 0.f}},
+                    e{{x + hx, cy + hy}, c, {spotPx, spotPx}}, f{{x - hx, cy + hy}, c, {0.f, spotPx}};
+                for (const sf::Vertex& v : {a, b, e, a, e, f}) spots.append(v);
+            };
+            add(cx);
+            // A spot across the map's left or right edge shows on the other side too
+            if (cx - hx < 0.f) add(cx + w);
+            if (cx + hx > w) add(cx - w);
+        }
+        sf::RenderStates states;
+        states.blendMode = sf::BlendAdd;  // light adds up
+        states.texture = &starSpot;
+        bakedSky.draw(spots, states);
+    }
+    bakedSky.display();
+    static_cast<void>(bakedSky.generateMipmap());  // smaller copies, so stars don't flicker
+
+    nearestPc = std::isfinite(nearest) ? nearest : 1.0;
+    bakedOnce = true;
+    bakedFrom = observerPc;
+    bakedShare = share;
+    bakedSunIsBody = sunIsBody;
+    sinceBake.restart();
+}
+
+void Renderer::drawStarfield(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
+                             float brightness, const Vector3D& observerPc, bool sunIsBody) {
+    skyBrightness = brightness;
+    if (brightness <= 0.f || !prepareSky()) return;
+    bakeSky(observerPc, sunIsBody);
+
+    // The shader works out each pixel's direction from the camera's axes, in Galactic coordinates
+    // like the map. gl_FragCoord counts from the window's bottom left, so the middle is flipped
+    sf::Shader& s = skyShader;
+    const sf::Vector2f m = camera.middle();
+    s.setUniform("uCenter", sf::Glsl::Vec2(m.x, static_cast<float>(target.getSize().y) - m.y));
+    s.setUniform("uFocal", static_cast<float>(camera.focal()));
+    s.setUniform("uRight", glsl(frame.toGalactic(camera.rightAxis())));
+    s.setUniform("uUp", glsl(frame.toGalactic(camera.upAxis())));
+    s.setUniform("uForward", glsl(frame.toGalactic(camera.forwardAxis())));
+    s.setUniform("uSky", skyTexture());
+    s.setUniform("uBrightness", brightness);
+
+    const sf::FloatRect& area = camera.viewport;
+    sf::VertexArray quad(sf::PrimitiveType::TriangleStrip, 4);
+    quad[0].position = area.position;
+    quad[1].position = area.position + sf::Vector2f(area.size.x, 0.f);
+    quad[2].position = area.position + sf::Vector2f(0.f, area.size.y);
+    quad[3].position = area.position + area.size;
+    sf::RenderStates states;
+    states.shader = &skyShader;
+    target.draw(quad, states);
 }
 
 void Renderer::addSegment(const Camera& camera, Vector3D a, Vector3D b, sf::Color ca, sf::Color cb) {
@@ -606,7 +825,13 @@ bool Renderer::drawNeutronStar(sf::RenderTarget& target, const Camera& camera, c
     StarPicture picture;
     picture.first = faceFor(star, rs, star.center, sight.turns, frame);
     // The second star starts half a turn on, so the two don't turn in step
-    if (sight.second) picture.second = faceFor(*sight.second, rs, star.center, sight.turns + 0.5, frame);
+    if (sight.second) {
+        picture.second = faceFor(*sight.second, rs, star.center, sight.turns + 0.5, frame);
+        // Each stretches the other along the line between them
+        const double apart = (sight.second->center - star.center).magnitude();
+        picture.first.tide = neutronstar::tidalStretch(star.mass, sight.second->mass, apart);
+        picture.second->tide = neutronstar::tidalStretch(sight.second->mass, star.mass, apart);
+    }
     // Grid lines about a pixel wide: one pixel covers this many radians of the star facing us
     const double surface = picture.first.surface;
     const double pixel = (distance - surface) / (camera.focal() * surface);
@@ -625,50 +850,12 @@ bool Renderer::drawNeutronStar(sf::RenderTarget& target, const Camera& camera, c
 bool Renderer::prepareRayTracing() {
     if (traceState == TraceState::Untried) {
         traceState = TraceState::Failed;
-        if (sf::Shader::isAvailable() &&
-            blackHoleShader.loadFromMemory(BLACK_HOLE_SHADER, sf::Shader::Type::Fragment) && bakeSky())
+        prepareSky();  // loads the map, or a black stand-in if it can't
+        if (sf::Shader::isAvailable() && skyMap &&
+            blackHoleShader.loadFromMemory(BLACK_HOLE_SHADER, sf::Shader::Type::Fragment))
             traceState = TraceState::Ready;
     }
     return traceState == TraceState::Ready;
-}
-
-bool Renderer::bakeSky() {
-    // Paint all the stars into one map of the whole sky, so the shader can look up any
-    // direction a bent ray ends up pointing
-    const unsigned width = sf::Texture::getMaximumSize() >= 4096u ? 4096u : 2048u;
-    const unsigned height = width / 2;
-    sf::RenderTexture canvas;
-    if (!canvas.resize({width, height})) return false;
-    canvas.clear(SPACE_COLOR);
-
-    const double texel = 2.0 * units::PI / width;  // radians per texel
-    sf::VertexArray quads(sf::PrimitiveType::Triangles);
-    for (const Star& star : sky) {
-        const Vector3D& d = star.galactic;
-        const double lon = std::atan2(d.y, d.x);
-        const double lat = std::asin(std::clamp(d.z, -1.0, 1.0));
-        // Each star covers at least one pixel
-        const float cx = std::floor(static_cast<float>((lon / (2.0 * units::PI) + 0.5) * width)) + 0.5f;
-        const float cy = std::floor(static_cast<float>((0.5 - lat / units::PI) * height)) + 0.5f;
-        const float half = std::max(0.5f, static_cast<float>(star.size / SKY_FOCAL / texel));
-        // The map stretches near the poles, so stars there are drawn wider
-        const float wide = std::min(64.f, half / static_cast<float>(std::max(0.05, std::cos(lat))));
-        const sf::Vector2f p0(cx - wide, cy - half), p1(cx + wide, cy - half), p2(cx + wide, cy + half),
-            p3(cx - wide, cy + half);
-        for (const sf::Vector2f& p : {p0, p1, p2, p0, p2, p3}) quads.append(sf::Vertex{p, star.color});
-    }
-    canvas.draw(quads);
-    canvas.display();
-
-    // Copy into a plain texture, the way the shader expects
-    skyMap.emplace();
-    if (!skyMap->loadFromImage(canvas.getTexture().copyToImage())) {
-        skyMap.reset();
-        return false;
-    }
-    skyMap->setSmooth(true);
-    skyMap->setRepeated(true);  // longitude wraps around
-    return true;
 }
 
 bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
@@ -689,7 +876,7 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
     // Neutron stars move on their own, so for them only the camera's own settings do, and their
     // motion below asks for a new picture without dropping to half resolution
     const Vector3D axis = holeAxis.normalized();
-    const std::array<double, 20> key = {star ? 0.0 : eye.x / distanceRs,
+    const std::array<double, 21> key = {star ? 0.0 : eye.x / distanceRs,
                                         star ? 0.0 : eye.y / distanceRs,
                                         star ? 0.0 : eye.z / distanceRs,
                                         std::log(star ? stars->viewDistance : distanceRs),
@@ -708,7 +895,8 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
                                         axis.x,
                                         axis.y,
                                         axis.z,
-                                        star ? star->surface : 0.0};
+                                        star ? star->surface : 0.0,
+                                        static_cast<double>(skyBrightness)};
     bool changed = !tracedOnce;
     for (std::size_t i = 0; i < key.size() && !changed; ++i) changed = std::abs(key[i] - traceKey[i]) > 1e-9;
     if (changed) {
@@ -782,7 +970,8 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
             if (stars->fieldLines) escape = std::max(escape, 1.05 * (reach + BEAM_RADII * second->surface));
         }
         s.setUniform("uEscape", static_cast<float>(escape));
-        s.setUniform("uSky", *skyMap);
+        s.setUniform("uSky", skyTexture());
+        s.setUniform("uSkyBrightness", skyBrightness);
 
         // The neutron stars. For a black hole these are placeholders the shader doesn't use
         const StarFace none{};
@@ -805,6 +994,8 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
         s.setUniform("uMagnetic2", glsl(second ? b.magnetic : Vector3D(0.0, 0.0, 1.0)));
         s.setUniform("uFieldRef2", glsl(second ? b.fieldRef : Vector3D(1.0, 0.0, 0.0)));
         s.setUniform("uVelocity2", glsl(b.velocity));
+        s.setUniform("uTide", static_cast<float>(a.tide));
+        s.setUniform("uTide2", static_cast<float>(b.tide));
         s.setUniform("uFieldLines", stars && stars->fieldLines ? 1.f : 0.f);
         s.setUniform("uGlare", stars && stars->glare ? 1.f : 0.f);
         // Where each shell of field lines crosses the magnetic equator: L = R / sin^2 of its foot's angle

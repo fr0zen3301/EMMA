@@ -19,7 +19,8 @@ uniform float uDoppler;    // 1 = moving gas and moving stars change color and b
 uniform float uExposure;
 uniform float uEyeShift;   // the color shift from the eye being in gravity
 uniform float uEscape;     // a ray moving out past this radius has escaped
-uniform sampler2D uSky;    // the starfield
+uniform sampler2D uSky;    // the sky map, textures/sky.jpg
+uniform float uSkyBrightness;  // the Sky slider: 1 = as converted, 0 = off
 
 // Neutron stars. The first one sits at the center
 uniform float uSurface;    // the first star's radius; 0 for a black hole, which has no surface
@@ -39,6 +40,8 @@ uniform vec3 uSpinZero2;
 uniform vec3 uMagnetic2;
 uniform vec3 uFieldRef2;
 uniform vec3 uVelocity2;
+uniform float uTide;       // how much the second star stretches the first: R (1 + uTide P2(cos theta))
+uniform float uTide2;      // and the first the second. 0 for a star on its own
 uniform float uFieldLines; // 1 = draw the field lines and beams, a diagram
 uniform vec4 uShells;      // where the drawn field lines cross the magnetic equator, in star radii
 uniform vec2 uBeam;        // a beam's half width (radians) and length (star radii)
@@ -67,10 +70,16 @@ float noise(float x) {
     return mix(hash(i), hash(i + 1.0), f);
 }
 
+// The sky in direction d (Galactic, unit length), read the same way as SkyShader.hpp: longitude
+// runs from -180 on the left edge to +180 on the right, and of two versions of u, jumping in
+// different places, the one that changes less from pixel to pixel is used, so the wrap at the
+// edge doesn't draw a line. Call it for every pixel, never inside an if: the map's smaller
+// copies are picked from how fast u changes between neighboring pixels
 vec3 sky(vec3 d) {
-    float lon = atan(d.y, d.x);
-    float lat = asin(clamp(d.z, -1.0, 1.0));
-    return texture2D(uSky, vec2(lon / (2.0 * PI) + 0.5, 0.5 - lat / PI)).rgb;
+    float u1 = atan(d.y, d.x) / (2.0 * PI) + 0.5;
+    float u2 = fract(u1 + 0.5) - 0.5;
+    float u = fwidth(u1) <= fwidth(u2) + 0.000001 ? u1 : u2;
+    return texture2D(uSky, vec2(u, 0.5 - asin(clamp(d.z, -1.0, 1.0)) / PI)).rgb * uSkyBrightness;
 }
 
 // The color of a glowing object at a temperature, in kelvin
@@ -120,6 +129,13 @@ vec3 pull(vec3 x, vec3 dir, float h2) {
     float s2 = dot(y, y);
     a -= 1.5 * uMass2 * dot(k, k) * y / (s2 * s2 * sqrt(s2));
     return a * uBend;
+}
+
+// A stretched neutron star's radius in direction n (unit length) from its center: R (1 + e P2(cos
+// theta)), theta measured from toward, the direction to the other star. e = 0 leaves it round
+float stretched(float R, float e, vec3 n, vec3 toward) {
+    float c = dot(n, toward);
+    return R * (1.0 + e * (1.5 * c * c - 0.5));
 }
 
 // How much a surface moving at beta (a fraction of c) shifts the frequency of light it sends
@@ -208,8 +224,11 @@ void main() {
     float closest2 = 1000.0;
     // 1 = fell in, 2 = escaped, 3 = hidden behind the disk, 4 = hit the first star, 5 = hit the second
     int stop = 0;
-    if (length(x) < uSurface) stop = 4;  // the eye is inside a star
-    if (uCompanion > 0.5 && length(x - uCenter2) < uSurface2) stop = 5;
+    // Each star of a pair is stretched along the line between them
+    vec3 toward = uCompanion > 0.5 ? normalize(uCenter2) : vec3(0.0, 0.0, 1.0);
+    if (length(x) < stretched(uSurface, uTide, normalize(x), toward)) stop = 4;  // the eye is inside a star
+    if (uCompanion > 0.5 && length(x - uCenter2) < stretched(uSurface2, uTide2, normalize(x - uCenter2), -toward))
+        stop = 5;
     // Field lines and a second star need more, shorter steps
     int limit = (uFieldLines > 0.5 || uCompanion > 0.5) ? 900 : 600;
 
@@ -277,13 +296,15 @@ void main() {
         v = vn;
         a = an;
         float rn = length(x);
-        if (rn < uSurface) {
+        float surface1 = uSurface > 0.0 ? stretched(uSurface, uTide, x / rn, toward) : 0.0;
+        if (rn < surface1) {
             // The step ended inside a neutron star. Back up to where the straight step meets
-            // its surface, the same as traceRay in BlackHole.hpp
+            // its surface, the same as traceRay in BlackHole.hpp, taking the surface as round
+            // at the radius it has where the step ended: the stretch changes slowly across a step
             vec3 d = x - xp;
             float qa = dot(d, d);
             float qb = dot(xp, d);
-            float qc = dot(xp, xp) - uSurface * uSurface;
+            float qc = dot(xp, xp) - surface1 * surface1;
             x = xp + d * ((-qb - sqrt(max(0.0, qb * qb - qa * qc))) / qa);
             stop = 4;
             break;
@@ -291,13 +312,14 @@ void main() {
         if (uCompanion > 0.5) {
             vec3 y = x - uCenter2;
             float rn2 = length(y);
-            if (rn2 < uSurface2) {
+            float surface2 = stretched(uSurface2, uTide2, y / rn2, -toward);
+            if (rn2 < surface2) {
                 // The same for the second star, measured from its center
                 vec3 yp = xp - uCenter2;
                 vec3 d = x - xp;
                 float qa = dot(d, d);
                 float qb = dot(yp, d);
-                float qc = dot(yp, yp) - uSurface2 * uSurface2;
+                float qc = dot(yp, yp) - surface2 * surface2;
                 x = xp + d * ((-qb - sqrt(max(0.0, qb * qb - qa * qc))) / qa);
                 stop = 5;
                 break;
@@ -310,7 +332,8 @@ void main() {
         if (cover > 0.995) { stop = 3; break; }
     }
 
-    vec3 background = stop == 2 ? sky(normalize(v)) : vec3(0.0);
+    vec3 skyLight = sky(normalize(v));  // every pixel, see sky()
+    vec3 background = stop == 2 ? skyLight : vec3(0.0);
     vec3 color;
     if (stop == 4) {
         // Light climbing out of the star loses energy, the same redshift as gas near a hole,

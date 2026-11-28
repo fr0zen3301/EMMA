@@ -80,6 +80,8 @@ public:
     // The direction the preset is best seen along; zero for any
     const Vector3D& lookDirection() const { return lookAlong; }
     double suggestedTimeScale() const { return timeScaleHint; }
+    // Where the scene is in the Galaxy: its origin's position from the Sun, Galactic, parsecs
+    const Vector3D& placePc() const { return place; }
     Preset preset() const { return currentPreset; }
     unsigned long long changeCount() const { return world.changes; }  // bumps on add, merge, load, clear
 
@@ -100,6 +102,7 @@ private:
     double viewRadiusAU = 2.0;
     Vector3D lookAlong;
     double timeScaleHint = 30.0;
+    Vector3D place;  // see placePc()
     int lastSubsteps = 1;
     double radiated = 0.0;       // Msun AU^2 / day^2, see radiatedEnergy()
     double powerBefore = 0.0;    // the waves' power at the end of the last piece
