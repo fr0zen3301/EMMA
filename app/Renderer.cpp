@@ -32,6 +32,12 @@ constexpr double TRACE_FROM_PX = 1.0;      // start ray tracing once the shadow 
 constexpr float SETTLE_SECONDS = 0.25f;    // switch to full resolution after the view is still this long
 constexpr double SKY_FOCAL = 1050.0;       // px, used to size the stars in the sky image
 
+// Neutron stars, up close. The tilt and the caps' size are drawing choices: real pulsars have
+// all sorts of tilts, and the caps are drawn big enough to see
+constexpr double NEUTRON_TRACE_FROM_PX = 3.0;     // ray trace once the star looks this many px in radius
+constexpr double MAGNETIC_TILT = 45.0 * units::DEG;  // between the magnetic and spin axes
+constexpr double CAP_RADIUS = 15.0 * units::DEG;     // a hot cap's angular radius
+
 // Real surfaces
 constexpr double SURFACE_FROM_PX = 3.0;    // show the real surface once a body is this many px
 constexpr float SATURN_RING_IN = 1.2388f;  // ring edges, in Saturn radii
@@ -234,7 +240,7 @@ void Renderer::drawTrails(sf::RenderTarget& target, const Camera& camera, const 
 }
 
 void Renderer::drawBodies(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
-                          const std::vector<Body>& bodies, double julianDay) {
+                          const std::vector<Body>& bodies, double julianDay, int skip) {
     const std::size_t n = bodies.size();
     screen.resize(n);
     radii.assign(n, 0.f);
@@ -243,7 +249,7 @@ void Renderer::drawBodies(sf::RenderTarget& target, const Camera& camera, const 
     for (std::size_t i = 0; i < n; ++i) {
         const Vector3D c = camera.toCamera(frame.place(bodies[i].position));
         depth[i] = c.z;
-        if (!camera.inFront(c) || bodies[i].isBlackHole()) continue;
+        if (!camera.inFront(c) || bodies[i].isBlackHole() || static_cast<int>(i) == skip) continue;
         screen[i] = camera.project(c);
         radii[i] = screenRadius(bodies[i].mass, bodies[i].radius, camera.focal() / c.z);
         visible[i] = 1;
@@ -536,6 +542,52 @@ Renderer::BlackHoleShot Renderer::drawBlackHole(sf::RenderTarget& target, const 
     return shot;
 }
 
+// ---------------------------------------------------------------------------- Neutron stars
+
+double Renderer::neutronStarPixels(const Camera& camera, const Vector3D& center, double mass, double radiusAU) {
+    const double rs = blackhole::schwarzschildRadiusAU(mass);
+    if (rs <= 0.0 || radiusAU <= rs) return 0.0;
+    const Vector3D eye = (camera.target - center) + camera.eyeOffset();  // done in double precision
+    const double surface = radiusAU / rs;                                 // Rs
+    const double distance = std::max(eye.magnitude() / rs, 1.0001 * surface);
+    // Seen from far away it looks R / sqrt(1 - Rs/R) in radius. From a distance D the angle
+    // shrinks the same way a hole's shadow does
+    const double apparent = surface / std::sqrt(1.0 - 1.0 / surface);
+    const double sine = std::min(1.0, apparent / distance * std::sqrt(1.0 - 1.0 / distance));
+    return camera.focal() * std::tan(std::min(std::asin(sine), 1.45));
+}
+
+bool Renderer::drawNeutronStar(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
+                               const NeutronStarSight& star) {
+    if (neutronStarPixels(camera, star.center, star.mass, star.radius) < NEUTRON_TRACE_FROM_PX) return false;
+    const double rs = blackhole::schwarzschildRadiusAU(star.mass);
+    const Vector3D eye = (camera.target - star.center) + camera.eyeOffset();
+    const double distance = eye.magnitude() / rs;  // Rs
+    const double surface = star.radius / rs;
+    if (distance <= surface) return false;  // the eye is inside the star
+
+    // The star's axes right now. Longitude 0 and the magnetic axis turn around the spin axis
+    StarFace face;
+    face.surface = surface;
+    face.spinAxis = star.spinAxis.normalized();
+    Vector3D zero = Vector3D(0.0, 0.0, 1.0).cross(face.spinAxis);
+    if (zero.lengthSquared() < 1e-12) zero = Vector3D(1.0, 0.0, 0.0).cross(face.spinAxis);
+    zero = zero.normalized();
+    const Vector3D east = face.spinAxis.cross(zero);
+    const double angle = 2.0 * units::PI * star.turns;
+    face.spinZero = zero * std::cos(angle) + east * std::sin(angle);
+    face.magnetic = face.spinAxis * std::cos(MAGNETIC_TILT) + face.spinZero * std::sin(MAGNETIC_TILT);
+    // Grid lines about a pixel wide: one pixel covers this many radians of the star facing us
+    const double pixel = (distance - surface) / (camera.focal() * surface);
+    face.lineWidth = std::clamp(1.2 * pixel, 0.003, 0.06);
+
+    // No gas, and nothing to brighten
+    const BlackHoleLook look{2, star.bendLight, true, 0.f};
+    return traceBlackHole(target, camera, frame, look, face.spinAxis, eye / rs, distance, &face);
+}
+
+// ---------------------------------------------------------------------------- Ray tracing
+
 bool Renderer::prepareRayTracing() {
     if (traceState == TraceState::Untried) {
         traceState = TraceState::Failed;
@@ -587,7 +639,7 @@ bool Renderer::bakeSky() {
 
 bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
                               const BlackHoleLook& look, const Vector3D& holeAxis, const Vector3D& eyeRs,
-                              double distanceRs) {
+                              double distanceRs, const StarFace* star) {
     if (!prepareRayTracing()) return false;
 
     // Everything in Galactic coordinates, like the sky map
@@ -599,7 +651,7 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
 
     // Only redraw when something changed
     const Vector3D axis = holeAxis.normalized();
-    const std::array<double, 19> key = {eye.x / distanceRs,
+    const std::array<double, 20> key = {eye.x / distanceRs,
                                         eye.y / distanceRs,
                                         eye.z / distanceRs,
                                         std::log(distanceRs),
@@ -617,17 +669,26 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
                                         static_cast<double>(vp.size.y),
                                         axis.x,
                                         axis.y,
-                                        axis.z};
+                                        axis.z,
+                                        star ? star->surface : 0.0};
     bool changed = !tracedOnce;
     for (std::size_t i = 0; i < key.size() && !changed; ++i) changed = std::abs(key[i] - traceKey[i]) > 1e-9;
     if (changed) {
         traceKey = key;
         sinceChanged.restart();
     }
+    // A turning neutron star needs a new picture every frame, but the view stays still, so it
+    // doesn't drop to half resolution
+    std::array<double, 6> spin{};
+    if (star) spin = {star->spinZero.x, star->spinZero.y, star->spinZero.z,
+                      star->magnetic.x, star->magnetic.y, star->magnetic.z};
+    bool turned = false;
+    for (std::size_t i = 0; i < spin.size() && !turned; ++i) turned = std::abs(spin[i] - spinKey[i]) > 1e-9;
+    if (turned) spinKey = spin;
     // Half resolution while the view is moving, so it stays smooth
     const float scale = sinceChanged.getElapsedTime().asSeconds() > SETTLE_SECONDS ? 1.f : 0.5f;
 
-    if (changed || scale != tracedScale) {
+    if (changed || turned || scale != tracedScale) {
         const sf::Vector2u size(std::max(1u, static_cast<unsigned>(std::lround(vp.size.x * scale))),
                                 std::max(1u, static_cast<unsigned>(std::lround(vp.size.y * scale))));
         if (traced.getSize() != size) {
@@ -662,6 +723,12 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
         s.setUniform("uEyeShift", static_cast<float>(1.0 / std::sqrt(1.0 - 1.0 / distanceRs)));
         s.setUniform("uEscape", static_cast<float>(std::max(1.1 * distanceRs, 40.0)));
         s.setUniform("uSky", *skyMap);
+        s.setUniform("uSurface", star ? static_cast<float>(star->surface) : 0.f);
+        s.setUniform("uSpinAxis", glsl(star ? star->spinAxis : Vector3D(0.0, 0.0, 1.0)));
+        s.setUniform("uSpinZero", glsl(star ? star->spinZero : Vector3D(1.0, 0.0, 0.0)));
+        s.setUniform("uMagnetic", glsl(star ? star->magnetic : Vector3D(0.0, 0.0, 1.0)));
+        s.setUniform("uCapCos", static_cast<float>(std::cos(CAP_RADIUS)));
+        s.setUniform("uLineWidth", star ? static_cast<float>(star->lineWidth) : 0.f);
 
         // One rectangle over the whole picture; the shader colors every pixel
         sf::VertexArray quad(sf::PrimitiveType::TriangleStrip, 4);

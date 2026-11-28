@@ -1,5 +1,6 @@
 #include "emma/Collisions.hpp"
 #include "emma/BlackHole.hpp"
+#include "emma/NeutronStar.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -21,7 +22,8 @@ bool sweptContact(const Body& a, const Body& b) {
 
 void mergePair(std::vector<Body>& bodies, std::size_t a, std::size_t b, std::vector<MergeFlash>& flashes) {
     // The heavier body survives and keeps its name, color and trail. A black hole always
-    // survives. Mass and momentum are kept
+    // survives. Mass and momentum are kept. A neutron star pushed over its maximum mass
+    // collapses into a black hole
     const bool holeA = bodies[a].isBlackHole(), holeB = bodies[b].isBlackHole();
     const std::size_t keepIndex = holeA != holeB ? (holeA ? a : b) : (bodies[a].mass >= bodies[b].mass ? a : b);
     const std::size_t goneIndex = keepIndex == a ? b : a;
@@ -41,6 +43,15 @@ void mergePair(std::vector<Body>& bodies, std::size_t a, std::size_t b, std::vec
     if (keep.isBlackHole()) {
         // The horizon grows with the mass. The spin stays the same for now
         keep.radius = blackhole::horizonRadiusAU(total, keep.spin);
+    } else if (keep.isNeutronStar()) {
+        // Under the maximum it keeps its radius, since every neutron star gets the same one
+        if (total > neutronstar::MAX_MASS) {
+            keep.type = BodyType::BlackHole;
+            keep.spin = 0.0;    // for now; real merger remnants spin
+            keep.kind.clear();  // a kind like "Pulsar" no longer fits, so description() names the hole
+            keep.color = Body::HOLE_COLOR;
+            keep.radius = blackhole::horizonRadiusAU(total, 0.0);
+        }
     } else if (keep.isNamed()) {
         const double rk = keep.radius, rg = gone.radius;
         keep.radius = std::cbrt(rk * rk * rk + rg * rg * rg);  // volumes add

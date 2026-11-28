@@ -3,6 +3,7 @@
 #include "emma/BlackHole.hpp"
 #include "emma/Calendar.hpp"
 #include "emma/Constants.hpp"
+#include "emma/NeutronStar.hpp"
 #include "imgui.h"
 #include "imgui-SFML.h"
 #include <algorithm>
@@ -218,33 +219,55 @@ namespace {
 // The Add tab: what the next click puts in space
 void addTab(UiState& st) {
     const ImGuiStyle& style = ImGui::GetStyle();
-    int kind = st.spawnHole ? 1 : 0;
-    if (segmented("##kind", kind, {"Planet or star", "Black hole"},
-                  {"A planet, moon or star", "No surface: swallows whatever touches it"}))
-        st.spawnHole = kind == 1;
+    // A list instead of a row of buttons: three labels don't fit across the sidebar.
+    // In BodyType's order, so an entry's place in the list is its type's number
+    static const char* const kinds[] = {"Planet or star", "Black hole", "Neutron star"};
+    static const char* const kindTips[] = {"A planet, moon or star", "No surface: swallows whatever touches it",
+                                           "A collapsed star's core: more mass than the Sun, 24 km across"};
+    const int current = static_cast<int>(st.spawnType);
+    rowLabel("Kind");
+    ImGui::SetNextItemWidth(-1.f);
+    if (ImGui::BeginCombo("##kind", kinds[current])) {
+        for (int i = 0; i < IM_ARRAYSIZE(kinds); ++i) {
+            if (ImGui::Selectable(kinds[i], i == current)) st.spawnType = static_cast<BodyType>(i);
+            tip(kindTips[i]);
+        }
+        ImGui::EndCombo();
+    }
 
-    const double mass = std::pow(10.0, static_cast<double>(st.spawnHole ? st.holeMassExponent : st.massExponent));
+    // The body a click would add, for the mass label and the preview below
+    const Body next = spawnBody(st, Vector3D(), Vector3D());
+    const std::string massLabel = formatMass(next.mass);
     rowLabel("Mass");
     ImGui::SetNextItemWidth(-1.f);
-    if (st.spawnHole)
-        ImGui::SliderFloat("##holemass", &st.holeMassExponent, 0.f, 10.f, formatMass(mass).c_str());
-    else
-        ImGui::SliderFloat("##mass", &st.massExponent, -10.f, 2.f, formatMass(mass).c_str());
+    switch (st.spawnType) {
+    case BodyType::Ordinary:
+        ImGui::SliderFloat("##mass", &st.massExponent, -10.f, 2.f, massLabel.c_str());
+        break;
+    case BodyType::BlackHole:
+        ImGui::SliderFloat("##holemass", &st.holeMassExponent, 0.f, 10.f, massLabel.c_str());
+        break;
+    case BodyType::NeutronStar:
+        ImGui::SliderFloat("##neutronmass", &st.neutronMass, static_cast<float>(neutronstar::MIN_MASS),
+                           static_cast<float>(neutronstar::MAX_MASS), massLabel.c_str());
+        tip("From the lightest one measured to the most one can hold up");
+        break;
+    }
 
     // Preview of the body a click would add: its color and kind
     ImGui::SetCursorPosX(style.WindowPadding.x + LABEL_WIDTH);
-    const Rgb c = st.spawnHole ? Body::HOLE_COLOR : Body::colorForMass(mass);
+    const Rgb c = next.color;
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float lineHeight = ImGui::GetTextLineHeight();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 dot(at.x + 6.f, at.y + lineHeight * 0.5f);
     dl->AddCircleFilled(dot, 5.f, IM_COL32(c.r, c.g, c.b, 255));
-    if (st.spawnHole) dl->AddCircleFilled(dot, 3.f, IM_COL32(0, 0, 0, 255));  // the shadow in its ring
+    if (next.isBlackHole()) dl->AddCircleFilled(dot, 3.f, IM_COL32(0, 0, 0, 255));  // the shadow in its ring
     ImGui::Dummy(ImVec2(16.f, lineHeight));
     ImGui::SameLine();
-    ImGui::TextDisabled("%s", (st.spawnHole ? Body::describeBlackHole(mass) : Body::describe(mass)).c_str());
+    ImGui::TextDisabled("%s", next.description().c_str());
 
-    if (st.spawnHole) {
+    if (next.isBlackHole()) {
         rowLabel("Spin");
         ImGui::SetNextItemWidth(-1.f);
         ImGui::SliderFloat("##holespin", &st.holeSpin, 0.f, static_cast<float>(blackhole::MAX_SPIN), "%.3f");
@@ -409,6 +432,21 @@ void blackHoleTab(UiState& st, Preset preset, const char* holeName) {
     hint("Up close, the biggest-looking hole is ray traced.");
 }
 
+// The Neutron stars tab: how they look up close
+void neutronStarTab(UiState& st, const char* starName) {
+    if (starName) {
+        const std::string go = std::string("Go to ") + starName;
+        if (ImGui::Button(go.c_str(), ImVec2(-FLT_MIN, 0.f))) st.goToNeutronRequested = true;
+        tip("Follow it from 10 of its radii away");
+    }
+    ImGui::Checkbox("Bend light", &st.neutronBendLight);
+    tip("Off, light goes straight and you see half of it at most. On, gravity bends light from round the back into view");
+    ImGui::Checkbox("Turn", &st.neutronSpin);
+    tip("Turn the drawn star, slowed down");
+    hint("Up close, the biggest-looking one is ray traced. It's drawn turning once every 2 s. The first pulsar "
+         "found turns once every 1.337 s, the fastest 716 times a second.");
+}
+
 } // namespace
 
 void drawSidebar(UiState& st, emma::Clock& clock, const Stats& stats, Preset preset, const std::vector<Body>& bodies,
@@ -499,6 +537,21 @@ void drawSidebar(UiState& st, emma::Clock& clock, const Stats& stats, Preset pre
         }
         if (anyHole && ImGui::BeginTabItem("Black holes")) {
             blackHoleTab(st, preset, holeName);
+            ImGui::EndTabItem();
+        }
+        // The tab appears once there's a neutron star. Go to jumps to the first named one
+        bool anyNeutron = false;
+        const char* neutronName = nullptr;
+        for (const Body& b : bodies) {
+            if (!b.isNeutronStar()) continue;
+            anyNeutron = true;
+            if (b.isNamed()) {
+                neutronName = b.name.c_str();
+                break;
+            }
+        }
+        if (anyNeutron && ImGui::BeginTabItem("Neutron stars")) {
+            neutronStarTab(st, neutronName);
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
@@ -672,6 +725,11 @@ void drawBodyTooltip(const Simulation& sim, const Camera& camera, const SceneFra
     else
         ImGui::Text("Mass: not measured");
     if (b.radius > 0.0) ImGui::Text("Radius: %.0f km", b.radius * units::KM_PER_AU);
+    // What it's made of and its layers, for the kinds that have them so far
+    const std::string made = b.composition();
+    if (!made.empty()) ImGui::Text("Composition by mass: %s", made.c_str());
+    const std::string layers = b.structure();
+    if (!layers.empty()) ImGui::TextUnformatted(layers.c_str());
 
     const int hostIndex = sim.dominantBody(b.position, hit);
     if (hostIndex >= 0) {
@@ -689,6 +747,19 @@ void drawLaunchReadout(sf::Vector2f at, double speedKms, double angleRad) {
     const std::string text = printf_string("%.1f km/s  %.0f deg", speedKms, angleRad * 180.0 / units::PI);
     ImGui::GetForegroundDrawList()->AddText(ImVec2(at.x + 14.f, at.y - 22.f), ImGui::GetColorU32(ACCENT),
                                             text.c_str());
+}
+
+Body spawnBody(const UiState& st, const Vector3D& at, const Vector3D& velocity) {
+    switch (st.spawnType) {
+    case BodyType::BlackHole:  // a new hole spins around the grid's up axis
+        return Body::blackHole("", "", std::pow(10.0, static_cast<double>(st.holeMassExponent)), st.holeSpin,
+                               Vector3D(0.0, 0.0, 1.0), at, velocity);
+    case BodyType::NeutronStar:
+        return Body::neutronStar("", "", static_cast<double>(st.neutronMass), at, velocity);
+    case BodyType::Ordinary:
+        break;
+    }
+    return Body(std::pow(10.0, static_cast<double>(st.massExponent)), at, velocity);
 }
 
 std::string formatMass(double m) {

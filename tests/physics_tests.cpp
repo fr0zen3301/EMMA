@@ -10,6 +10,7 @@
 #include "emma/Galaxy.hpp"
 #include "emma/Horizons.hpp"
 #include "emma/IAS15Integrator.hpp"
+#include "emma/NeutronStar.hpp"
 #include "emma/Octree.hpp"
 #include "emma/Simulation.hpp"
 #include "emma/Spin.hpp"
@@ -656,6 +657,85 @@ void testBlackHoleSwallow() {
 }
 
 // ---------------------------------------------------------------------------
+// Neutron stars
+
+void testNeutronStarBody() {
+    const Body star = Body::neutronStar("", "", neutronstar::TYPICAL_MASS, Vector3D(), Vector3D());
+    const double km = star.radius * units::KM_PER_AU;
+    CHECK(star.isNeutronStar() && !star.isBlackHole(), "Body::neutronStar didn't make a neutron star");
+    CHECK(std::abs(km - 12.0) < 1e-9, "a neutron star's radius is %.6f km, expected 12", km);
+    CHECK(star.description() == "Neutron star", "a neutron star is described as '%s'", star.description().c_str());
+    CHECK(!star.composition().empty() && !star.structure().empty(), "a neutron star's tooltip lines are empty");
+
+    // Its color is the color table's hottest, as Body.hpp says
+    const Rgb hot = Body::blackbody(40000.0);
+    const Rgb c = Body::NEUTRON_STAR_COLOR;
+    CHECK(hot.r == c.r && hot.g == c.g && hot.b == c.b, "blackbody(40000) is %d, %d, %d, the color is %d, %d, %d",
+          hot.r, hot.g, hot.b, c.r, c.g, c.b);
+}
+
+void testNeutronStarGrows() {
+    // A planet falls onto a neutron star. 1.4 Msun plus an Earth is under the maximum, so it
+    // stays a neutron star, with its name and its 12 km radius
+    Simulation sim;
+    sim.load(Preset::Empty);
+    sim.addBody(Body::neutronStar("Pulsar", "", 1.4, Vector3D(), Vector3D()));
+    sim.addBody(units::EARTH_MASS, Vector3D(0.01, 0.0), Vector3D());
+    while (sim.time() < 1.0 && sim.getBodyCount() == 2) sim.step();
+    CHECK(sim.getBodyCount() == 1, "%zu bodies left, the planet should have fallen in", sim.getBodyCount());
+    if (sim.getBodyCount() != 1) return;
+    const Body& left = sim.getBodies()[0];
+    CHECK(left.isNeutronStar() && left.name == "Pulsar", "the neutron star didn't survive as itself");
+    CHECK(relative(left.mass, 1.4 + units::EARTH_MASS) < 1e-12, "mass %.9f, expected %.9f", left.mass,
+          1.4 + units::EARTH_MASS);
+    CHECK(left.radius == neutronstar::RADIUS_AU, "the radius changed to %.3f km", left.radius * units::KM_PER_AU);
+}
+
+void testNeutronStarCollapse() {
+    // Two 1.4 Msun neutron stars make 2.8 Msun, more than one can hold up. A black hole is
+    // left, with a horizon of 2.8 x 2.9533 km = 8.269 km
+    Simulation sim;
+    sim.load(Preset::Empty);
+    sim.addBody(Body::neutronStar("A", "", 1.4, Vector3D(-0.1, 0.0), Vector3D()));
+    sim.addBody(Body::neutronStar("B", "", 1.4, Vector3D(0.1, 0.0), Vector3D()));
+    while (sim.time() < 5.0 && sim.getBodyCount() == 2) sim.step();
+    CHECK(sim.getBodyCount() == 1, "%zu bodies left, the neutron stars should have merged", sim.getBodyCount());
+    if (sim.getBodyCount() != 1) return;
+    const Body& left = sim.getBodies()[0];
+    const double km = left.radius * units::KM_PER_AU;
+    std::printf("  two 1.4 Msun neutron stars left a '%s' with a %.3f km horizon\n", left.description().c_str(), km);
+    CHECK(left.isBlackHole(), "the merged neutron stars didn't collapse into a black hole");
+    CHECK(relative(left.mass, 2.8) < 1e-12, "mass %.6f, expected 2.8", left.mass);
+    CHECK(relative(km, 8.269) < 1e-3, "the horizon is %.4f km, expected 8.269", km);
+    CHECK(left.description() == "Stellar-mass black hole", "the remnant is described as '%s'",
+          left.description().c_str());
+    CHECK(left.velocity.magnitude() < 1e-9, "the remnant moves at %.2e AU/day, momentum was lost",
+          left.velocity.magnitude());
+}
+
+void testNeutronStarApparentRadius() {
+    // Seen from far away, a star of radius R looks R / sqrt(1 - Rs/R) in radius: the largest
+    // impact parameter whose ray still hits it. For R = 3 Rs that's 3 / sqrt(2/3) = 3.674 Rs
+    const double surface = 3.0;
+    auto hits = [surface](double b) {
+        blackhole::Ray ray = blackhole::startRay(Vector3D(-1000.0, b, 0.0), Vector3D(1.0, 0.0, 0.0));
+        return blackhole::traceRay(ray, 1100.0, 600, surface) == blackhole::RayEnd::Surface;
+    };
+
+    // Halve the gap between a ray that hits and one that misses until it's far below a millionth of an Rs
+    double lo = 0.0, hi = 10.0;
+    CHECK(hits(lo) && !hits(hi), "a ray at the center should hit and one 10 Rs off should miss");
+    for (int i = 0; i < 40; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        if (hits(mid)) lo = mid;
+        else hi = mid;
+    }
+    const double expected = surface / std::sqrt(1.0 - 1.0 / surface);
+    std::printf("  a 3 Rs star looks %.4f Rs in radius, expected %.4f\n", lo, expected);
+    CHECK(relative(lo, expected) < 1e-2, "the apparent radius is %.4f Rs, expected %.4f", lo, expected);
+}
+
+// ---------------------------------------------------------------------------
 // General relativity: orbits that turn
 
 // An arrow pointing at the orbit's closest point, as long as its eccentricity
@@ -896,6 +976,10 @@ const Test TESTS[] = {
     {"body_spin", testBodySpin},
     {"black_hole_horizon", testBlackHoleHorizon},
     {"black_hole_swallow", testBlackHoleSwallow},
+    {"neutron_star_body", testNeutronStarBody},
+    {"neutron_star_grows", testNeutronStarGrows},
+    {"neutron_star_collapse", testNeutronStarCollapse},
+    {"neutron_star_apparent_radius", testNeutronStarApparentRadius},
     {"mercury_precession", testMercuryPrecession},
     {"s2_precession", testS2Precession},
 };

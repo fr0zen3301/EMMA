@@ -98,7 +98,9 @@ foreach(test calendar horizons_parse horizons_reply j2000_start earth_year conse
              barnes_hut dominant_body trail_smoothness clock ias15_earth_year ias15_conservation
              ias15_close_pass ias15_head_on_merge ias15_guard crowded_close_pass inclination
              galactic_frame black_hole_radius black_hole_shadow black_hole_photon_sphere black_hole_bending
-             black_hole_doppler body_spin black_hole_horizon black_hole_swallow mercury_precession s2_precession)
+             black_hole_doppler body_spin black_hole_horizon black_hole_swallow neutron_star_body
+             neutron_star_grows neutron_star_collapse neutron_star_apparent_radius mercury_precession
+             s2_precession)
     add_test(NAME ${test} COMMAND physics_tests ${test})
 endforeach()
 

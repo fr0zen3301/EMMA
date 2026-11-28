@@ -1,7 +1,7 @@
 #pragma once
 
-// The GPU program that ray traces a black hole. Each pixel follows its light ray backward
-// from the eye, bending around the hole. Lengths are in Schwarzschild radii.
+// The GPU program that ray traces a black hole or a neutron star. Each pixel follows its light
+// ray backward from the eye, bending around the mass. Lengths are in Schwarzschild radii.
 // Written for GLSL 1.10, the version SFML uses
 inline constexpr const char* BLACK_HOLE_SHADER = R"(
 uniform vec2 uCenter;      // the middle of the picture, in pixels
@@ -20,6 +20,12 @@ uniform float uExposure;
 uniform float uEyeShift;   // the color shift from the eye being in the hole's gravity
 uniform float uEscape;     // a ray moving out past this radius has escaped
 uniform sampler2D uSky;    // the starfield
+uniform float uSurface;    // a neutron star's radius; 0 for a black hole, which has no surface
+uniform vec3 uSpinAxis;    // the neutron star's spin axis
+uniform vec3 uSpinZero;    // where its longitude 0 points right now: it turns with the star
+uniform vec3 uMagnetic;    // its magnetic axis right now
+uniform float uCapCos;     // the cosine of a hot cap's angular radius
+uniform float uLineWidth;  // half the width of a grid line, in radians
 
 const float PI = 3.14159265;
 const float DISK_IN = 3.0;        // the disk's inner edge
@@ -81,6 +87,26 @@ vec3 pull(vec3 x, float h2) {
     return -1.5 * h2 * x / (r2 * r2 * sqrt(r2)) * uBend;
 }
 
+// A neutron star's surface at n, the unit-length point where a ray hit it
+vec3 starSurface(vec3 n) {
+    // Light climbing out of the star loses energy, the same redshift as gas near a hole
+    float g = sqrt(1.0 - 1.0 / uSurface) * uEyeShift;
+    // Two hot caps where the magnetic axis meets the surface, with soft edges
+    float cap = smoothstep(uCapCos - 0.015, uCapCos + 0.015, abs(dot(n, uMagnetic)));
+    // A grid line every 30 degrees of latitude and longitude, turning with the star
+    float spacing = PI / 6.0;
+    float lat = asin(clamp(dot(n, uSpinAxis), -1.0, 1.0));
+    vec3 east = cross(uSpinAxis, uSpinZero);
+    float lon = atan(dot(n, east), dot(n, uSpinZero) + 0.000001);
+    float dLat = abs(lat - spacing * floor(lat / spacing + 0.5));
+    float dLon = abs(lon - spacing * floor(lon / spacing + 0.5)) * cos(lat);
+    float line = 1.0 - smoothstep(uLineWidth, 2.0 * uLineWidth, min(dLat, dLon));
+    // The caps are 16 times as bright as the rest, as if twice as hot (brightness goes as T^4).
+    // The surface is hotter than the color table goes, so it gets the table's hottest color
+    float intensity = (0.6 + 0.4 * line + 9.0 * cap) * g * g * g * g;
+    return vec3(1.0) - exp(-blackbody(40000.0) * intensity * uExposure);
+}
+
 void main() {
     vec2 q = gl_FragCoord.xy - uCenter;
     vec3 v = normalize(uForward * uFocal + uRight * q.x + uUp * q.y);
@@ -92,9 +118,11 @@ void main() {
     vec3 light = vec3(0.0);  // light from the thin disk
     float cover = 0.0;       // how much the disk blocks what's behind it
     float glow = 0.0;        // light from the gas
-    int stop = 0;            // 1 = fell in, 2 = escaped, 3 = hidden behind the disk
+    int stop = 0;            // 1 = fell in, 2 = escaped, 3 = hidden behind the disk, 4 = hit a neutron star
+    if (length(x) < uSurface) stop = 4;  // the eye is inside the star
 
     for (int i = 0; i < 600; i++) {
+        if (stop != 0) break;
         float r = length(x);
         float dt = max(0.06 * r, 0.01);
         vec3 xn = x + v * dt + 0.5 * a * dt * dt;
@@ -138,10 +166,22 @@ void main() {
             }
         }
 
+        vec3 xp = x;
         x = xn;
         v = vn;
         a = an;
         float rn = length(x);
+        if (rn < uSurface) {
+            // The step ended inside a neutron star. Back up to where the straight step meets
+            // its surface, the same as traceRay in BlackHole.hpp
+            vec3 d = x - xp;
+            float qa = dot(d, d);
+            float qb = dot(xp, d);
+            float qc = dot(xp, xp) - uSurface * uSurface;
+            x = xp + d * ((-qb - sqrt(max(0.0, qb * qb - qa * qc))) / qa);
+            stop = 4;
+            break;
+        }
         if (rn < 1.0) { stop = 1; break; }
         if (rn > uEscape && dot(x, v) > 0.0) { stop = 2; break; }
         if (cover > 0.995) { stop = 3; break; }
@@ -149,7 +189,9 @@ void main() {
 
     vec3 background = stop == 2 ? sky(normalize(v)) : vec3(0.0);
     vec3 color;
-    if (uLook < 0.5) {
+    if (stop == 4) {
+        color = starSurface(normalize(x));
+    } else if (uLook < 0.5) {
         float k = 1.0 - exp(-glow * uExposure * 2.0);
         color = heat(k) + background * (1.0 - k);
     } else if (uLook < 1.5) {

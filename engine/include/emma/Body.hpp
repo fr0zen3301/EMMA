@@ -14,8 +14,9 @@ struct Rgb {
 
 enum class BodyClass { RockyBody, NeptuneLike, GasGiant, BrownDwarf, Star };
 
-// Ordinary bodies have a surface. A black hole has only a horizon, and swallows what it touches
-enum class BodyType { Ordinary, BlackHole };
+// Ordinary bodies have a surface. A black hole has only a horizon, and swallows what it touches.
+// A neutron star is a 12 km ball of neutrons that collapses into a black hole if it gets too heavy
+enum class BodyType { Ordinary, BlackHole, NeutronStar };
 
 // A point on a body's trail, and when the body was there
 struct TrailPoint {
@@ -27,6 +28,9 @@ class Body {
 public:
     // Color of a black hole's trail and preview
     static constexpr Rgb HOLE_COLOR{255, 150, 70};
+    // Color of a neutron star: blackbody(40000), the hottest the color table goes. Real ones are
+    // hotter still: middle-aged ones measure 0.5 to 1 million K (Yakovlev & Pethick 2004)
+    static constexpr Rgb NEUTRON_STAR_COLOR{151, 185, 255};
 
     // A body you add: its radius and color come from its mass
     Body(double mass, const Vector3D& position, const Vector3D& velocity);
@@ -36,6 +40,9 @@ public:
     // Makes a black hole. Its radius is its horizon, set by its mass and spin (0 to 0.998)
     static Body blackHole(std::string name, std::string kind, double mass, double spin, const Vector3D& spinAxis,
                           const Vector3D& position, const Vector3D& velocity);
+    // Makes a neutron star. Its radius is neutronstar::RADIUS_KM whatever its mass
+    static Body neutronStar(std::string name, std::string kind, double mass, const Vector3D& position,
+                            const Vector3D& velocity);
 
     double mass;
     double radius;
@@ -58,14 +65,21 @@ public:
     
     bool isNamed() const { return !name.empty(); }
     bool isBlackHole() const { return type == BodyType::BlackHole; }
+    bool isNeutronStar() const { return type == BodyType::NeutronStar; }
     std::string description() const {
         if (!kind.empty()) return kind;
+        if (isNeutronStar()) return describeNeutronStar();
         return isBlackHole() ? describeBlackHole(mass) : describe(mass);
     }
+    // What it's made of, by mass. Empty for kinds that don't have it yet (personal/composition-draft.md)
+    std::string composition() const;
+    // Its layers, one per line. Empty for kinds that don't have them yet
+    std::string structure() const;
 
     static BodyClass classify(double mass);
     static std::string describe(double mass);       // class, with spectral type for stars
     static std::string describeBlackHole(double mass);  // stellar-mass, intermediate or supermassive
+    static std::string describeNeutronStar();           // the same for every mass
     static double radiusForMass(double mass);       // AU
     static double stellarTemperature(double mass);  // K, main-sequence estimate
     static Rgb colorForMass(double mass);

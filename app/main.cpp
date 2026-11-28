@@ -46,6 +46,10 @@ constexpr float DOUBLE_CLICK_SECONDS = 0.4f; // longest gap between the two clic
 constexpr float GLIDE_SECONDS = 0.4f;        // how long the camera takes to glide to a body
 constexpr double FOLLOW_MIN_RADII = 1.15;    // the closest the camera gets to a body, in its radii
 constexpr std::size_t SHEET_MASSES = 32;     // how many of the heaviest bodies bend the grid
+constexpr double NEUTRON_VIEW_RADII = 10.0;  // how far "Go to" puts the camera from a neutron star
+// Turns a second a drawn neutron star makes, on the wall clock. Real ones turn up to 716 times a
+// second, far too fast for 60 frames a second, and at 0.5 the grid lines move 3 degrees a frame
+constexpr double NEUTRON_DRAWN_TURNS = 0.5;
 } // namespace
 
 int main(int argc, char** argv) {
@@ -143,6 +147,7 @@ int main(int argc, char** argv) {
     std::optional<Vector3D> glideFrom;  // where the camera started gliding from
     float glideTime = 0.f;
     std::vector<Renderer::BlackHoleShot> lastHoles;  // where black holes were drawn last frame, for clicks
+    int neutronStarsAdded = 0;          // for naming the neutron stars you add
 
     // Timing and diagnostics
     sf::Clock frameClock;
@@ -151,6 +156,7 @@ int main(int argc, char** argv) {
     float energyTimer = ENERGY_REFRESH;  // check on the first frame
     unsigned long long baselineChange = ~0ull;
     double clockSlowdown = -1.0;  // for the sidebar's clock readout
+    double neutronTurns = 0.0;    // how far the drawn neutron stars have turned, in turns
     double baseEnergy = 0.0, energyDrift = 0.0, momentumDrift = 0.0;
     Vector3D baseMomentum;
     std::vector<float> driftHistory;
@@ -176,14 +182,6 @@ int main(int argc, char** argv) {
         const Vector3D base = host >= 0 ? sim.getBodies()[static_cast<std::size_t>(host)].velocity : Vector3D();
         return base + Vector3D(std::cos(angle), std::sin(angle)) * (speedKms * units::KMS_TO_AU_PER_DAY);
     };
-    auto spawnMass = [&]() {
-        return std::pow(10.0, static_cast<double>(state.spawnHole ? state.holeMassExponent : state.massExponent));
-    };
-    auto spawnRadius = [&]() {
-        const double mass = spawnMass();
-        return state.spawnHole ? blackhole::horizonRadiusAU(mass, state.holeSpin) : Body::radiusForMass(mass);
-    };
-
     // The name of whatever is under a pixel, or empty
     auto nameUnder = [&](sf::Vector2f p) -> std::string {
         const std::vector<Body>& bodies = sim.getBodies();
@@ -288,12 +286,11 @@ int main(int argc, char** argv) {
                             double speed = state.speedKms, angle = state.angle;
                             if (dragging) dragLaunch(sf::Vector2f(release->position), speed, angle);
                             const Vector3D velocity = launchVelocity(*at, speed, angle);
-                            // A new hole spins around the grid's up axis
-                            if (state.spawnHole)
-                                sim.addBody(Body::blackHole("", "", spawnMass(), state.holeSpin,
-                                                            Vector3D(0.0, 0.0, 1.0), *at, velocity));
-                            else
-                                sim.addBody(spawnMass(), *at, velocity);
+                            Body body = ui::spawnBody(state, *at, velocity);
+                            // A neutron star gets a name, so it can be followed and gone to
+                            if (body.isNeutronStar())
+                                body.name = "Neutron star " + std::to_string(++neutronStarsAdded);
+                            sim.addBody(body);
                         }
                         clickedBody = false;
                     }
@@ -339,6 +336,7 @@ int main(int argc, char** argv) {
 
         const sf::Time elapsed = frameClock.restart();
         const float frameDt = elapsed.asSeconds();
+        if (state.neutronSpin) neutronTurns = std::fmod(neutronTurns + NEUTRON_DRAWN_TURNS * frameDt, 1.0);
         ImGui::SFML::Update(window, elapsed);
         mouse = sf::Vector2f(sf::Mouse::getPosition(window));
 
@@ -441,6 +439,17 @@ int main(int argc, char** argv) {
         if (state.retryFetchRequested) {
             state.retryFetchRequested = false;
             if (!fetch.valid()) startFetch();
+        }
+        if (state.goToNeutronRequested) {
+            state.goToNeutronRequested = false;
+            // The star the button names: the first neutron star with a name
+            for (const Body& b : sim.getBodies()) {
+                if (!b.isNeutronStar() || !b.isNamed()) continue;
+                state.follow = b.name;
+                glideFrom.reset();  // jump straight there
+                camera.distance = NEUTRON_VIEW_RADII * b.radius;
+                break;
+            }
         }
         if (state.goToHoleRequested) {
             state.goToHoleRequested = false;
@@ -572,6 +581,29 @@ int main(int argc, char** argv) {
                 traced = k;
             }
         }
+        // A neutron star that looks bigger than every hole is ray traced instead, and then left
+        // out when the bodies are drawn
+        int tracedStar = -1;
+        double starPixels = -1.0;
+        for (std::size_t i = 0; i < sim.getBodies().size(); ++i) {
+            const Body& b = sim.getBodies()[i];
+            if (!b.isNeutronStar()) continue;
+            const double px = Renderer::neutronStarPixels(camera, frame.place(b.position), b.mass, b.radius);
+            if (px > starPixels) {
+                starPixels = px;
+                tracedStar = static_cast<int>(i);
+            }
+        }
+        if (tracedStar >= 0 && starPixels > biggest) {
+            const Body& b = sim.getBodies()[static_cast<std::size_t>(tracedStar)];
+            const Renderer::NeutronStarSight star{frame.place(b.position), b.mass, b.radius,
+                                                  galaxy::fromEcliptic(b.spinAxis), neutronTurns,
+                                                  state.neutronBendLight};
+            if (renderer.drawNeutronStar(window, camera, frame, star)) traced = sights.size();  // no hole is traced
+            else tracedStar = -1;
+        } else {
+            tracedStar = -1;
+        }
         const Renderer::BlackHoleLook look{state.holeLook, state.holeBendLight, state.holeDoppler,
                                            state.holeBrightness};
         std::vector<Renderer::BlackHoleShot> holes;
@@ -605,7 +637,7 @@ int main(int argc, char** argv) {
         if (state.showTrails) renderer.drawTrails(window, camera, frame, sim.getBodies());
         // Surfaces turn with the date (year 2000 if there's no calendar)
         renderer.drawBodies(window, camera, frame, sim.getBodies(),
-                            sim.hasCalendar() ? sim.epoch() + sim.time() : units::J2000_JD);
+                            sim.hasCalendar() ? sim.epoch() + sim.time() : units::J2000_JD, tracedStar);
         renderer.drawFlashes(window, camera, frame, sim.flashes);
         if (frame.galactic && frame.velocity.lengthSquared() > 0.0) {
             // An arrow showing which way the solar system is heading
@@ -626,12 +658,11 @@ int main(int argc, char** argv) {
             double speed = state.speedKms, angle = state.angle;
             if (dragging) dragLaunch(mouse, speed, angle);
             const Vector3D velocity = launchVelocity(*at, speed, angle);
-            const double mass = spawnMass();
-            const Rgb color = state.spawnHole ? Body::HOLE_COLOR : Body::colorForMass(mass);
+            const Body ghost = ui::spawnBody(state, *at, velocity);
 
-            if (state.showPath) renderer.drawPath(window, camera, sim.predictPath(*at, velocity), color);
-            renderer.drawGhost(window, anchor, Renderer::screenRadius(mass, spawnRadius(), camera.pxPerAUAt(*at)),
-                               color);
+            if (state.showPath) renderer.drawPath(window, camera, sim.predictPath(*at, velocity), ghost.color);
+            renderer.drawGhost(window, anchor,
+                               Renderer::screenRadius(ghost.mass, ghost.radius, camera.pxPerAUAt(*at)), ghost.color);
 
             // The velocity arrow: its length shows the speed
             const int host = sim.dominantBody(*at);

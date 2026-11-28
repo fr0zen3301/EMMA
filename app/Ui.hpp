@@ -4,6 +4,7 @@
 #include "SceneFrame.hpp"
 #include "emma/Body.hpp"
 #include "emma/Clock.hpp"
+#include "emma/NeutronStar.hpp"
 #include "emma/Simulation.hpp"
 #include <cstddef>
 #include <filesystem>
@@ -12,10 +13,11 @@
 
 // Everything the sidebar can change (time is in emma::Clock)
 struct UiState {
+    emma::BodyType spawnType = emma::BodyType::Ordinary;  // what a click adds
     float massExponent = -5.52f;  // log10 of the mass in Msun; -5.52 is one Earth mass
-    bool spawnHole = false;       // add a black hole instead
     float holeMassExponent = 1.f; // the hole's log10 mass: 1 = 10 solar masses
     float holeSpin = 0.f;         // the hole's spin, 0 to 0.998
+    float neutronMass = static_cast<float>(emma::neutronstar::TYPICAL_MASS);  // Msun
     float speedKms = 0.f;         // launch speed
     float angle = 0.f;            // launch direction, in radians
     bool autoOrbit = true;        // launch on a circular orbit
@@ -34,6 +36,8 @@ struct UiState {
     bool holeBendLight = true;
     bool holeDoppler = true;
     float holeBrightness = 0.f;   // log2 of the exposure
+    bool neutronBendLight = true; // a neutron star's light bends round it
+    bool neutronSpin = true;      // the drawn neutron star turns
 
     bool resetRequested = false;
     bool resetViewRequested = false;
@@ -42,6 +46,7 @@ struct UiState {
     int integratorRequested = -1;
     bool retryFetchRequested = false;
     bool goToHoleRequested = false;
+    bool goToNeutronRequested = false;
 };
 
 struct Stats {
@@ -85,6 +90,9 @@ void drawBlackHoleLabel(const Camera& camera, const Renderer::BlackHoleShot& sho
 // A black hole's tooltip. where is an optional extra line, like its distance
 void drawBlackHoleTooltip(const Renderer::BlackHoleShot& shot, const std::string& where);
 void drawLaunchReadout(sf::Vector2f at, double speedKms, double angleRad);
+
+// The body a click would add, at a point with a velocity. The preview draws it too
+emma::Body spawnBody(const UiState& state, const emma::Vector3D& at, const emma::Vector3D& velocity);
 
 std::string formatMass(double massSolar);
 std::string formatDistance(double au);

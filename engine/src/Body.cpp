@@ -1,6 +1,7 @@
 #include "emma/Body.hpp"
 #include "emma/BlackHole.hpp"
 #include "emma/Constants.hpp"
+#include "emma/NeutronStar.hpp"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -56,6 +57,30 @@ std::string Body::describeBlackHole(double m) {
     if (m >= SUPERMASSIVE_HOLE) return "Supermassive black hole";
     if (m >= INTERMEDIATE_HOLE) return "Intermediate-mass black hole";
     return "Stellar-mass black hole";
+}
+
+Body Body::neutronStar(std::string n, std::string k, double m, const Vector3D& pos, const Vector3D& vel) {
+    Body star(std::move(n), std::move(k), m, neutronstar::RADIUS_AU, NEUTRON_STAR_COLOR, pos, vel);
+    star.type = BodyType::NeutronStar;
+    return star;
+}
+
+std::string Body::describeNeutronStar() {
+    return "Neutron star";
+}
+
+// Neutron star layers: Chamel et al. (2013), Graber et al. (2017), Vidana (2018)
+std::string Body::composition() const {
+    if (isNeutronStar()) return "mostly neutrons, a few percent protons";
+    return {};
+}
+
+std::string Body::structure() const {
+    // Two literals side by side become one when the program is compiled
+    if (isNeutronStar())
+        return "Crust: about 1 km thick. Iron nuclei on top, neutron-rich nuclei and free neutrons below\n"
+               "Core: a fluid of neutrons. What fills the center is still unknown";
+    return {};
 }
 
 BodyClass Body::classify(double m) {

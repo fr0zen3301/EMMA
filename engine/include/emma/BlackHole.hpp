@@ -63,13 +63,28 @@ inline void stepRay(Ray& ray, double dt) {
     ray.acceleration = a;
 }
 
-enum class RayEnd { Horizon, Escaped, Unfinished };
+enum class RayEnd { Horizon, Surface, Escaped, Unfinished };
 
-// Follows a ray until it falls in or escapes. Its final direction is in ray.velocity
-inline RayEnd traceRay(Ray& ray, double escapeRadius, int maxSteps = 600) {
+// Follows a ray until it falls in, hits a star's surface or escapes. Its final direction is in
+// ray.velocity. surface is a neutron star's radius in Rs, always above 1.5; 0 for a
+// black hole, which has no surface above its horizon. A ray that hits the surface ends exactly on it
+inline RayEnd traceRay(Ray& ray, double escapeRadius, int maxSteps = 600, double surface = 0.0) {
+    if (ray.position.magnitude() < surface) return RayEnd::Surface;  // started inside the star
     for (int i = 0; i < maxSteps; ++i) {
-        stepRay(ray, stepLength(ray.position.magnitude()));
+        const Vector3D before = ray.position;
+        stepRay(ray, stepLength(before.magnitude()));
         const double r = ray.position.magnitude();
+        if (r < surface) {
+            // The step ended inside the star. Move back to where the straight step meets the
+            // sphere: |before + t d| = surface is a quadratic in t, and the smaller root is the way in
+            const Vector3D d = ray.position - before;
+            const double a = d.dot(d);
+            const double b = before.dot(d);
+            const double c = before.dot(before) - surface * surface;
+            const double t = (-b - std::sqrt(std::max(0.0, b * b - a * c))) / a;
+            ray.position = before + d * t;
+            return RayEnd::Surface;
+        }
         if (r < 1.0) return RayEnd::Horizon;
         if (r > escapeRadius && ray.position.dot(ray.velocity) > 0.0) return RayEnd::Escaped;
     }
