@@ -127,6 +127,6 @@ target_link_libraries(view_tests PRIVATE emma_core SFML::Graphics)
 target_compile_definitions(view_tests PRIVATE EMMA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 foreach(test camera_round_trip camera_clip camera_zoom camera_pan camera_pick_misses camera_fit
              camera_galactic_scale sun_path sheet_clocks sheet_ball sheet_falling sheet_center_clock
-             galaxy_click camera_keep_out)
+             galaxy_click camera_keep_out sky_orientation)
     add_test(NAME ${test} COMMAND view_tests ${test})
 endforeach()

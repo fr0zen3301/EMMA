@@ -8,6 +8,7 @@
 #include "emma/Constants.hpp"
 #include "emma/Galaxy.hpp"
 #include "emma/Vector3D.hpp"
+#include <SFML/Graphics/Image.hpp>
 #include <SFML/Graphics/Rect.hpp>
 #include <SFML/System/Vector2.hpp>
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <optional>
+#include <string>
 #include <vector>
 
 using namespace emma;
@@ -426,6 +428,107 @@ void testSheetCenterClock() {
     CHECK(!sheet::insideBody(hole, Vector3D(0.5 * rs, 0.0)), "inside a horizon was taken for inside a body");
 }
 
+// What the sky map shows around Galactic longitude l and latitude b, over a patch radiusDeg across in
+// latitude and as wide in angle in longitude. Brightness is the average of red, green and blue, 0 to 255
+struct SkyPatch {
+    double brightest = 0.0;  // the brightest texel
+    double mean = 0.0;       // the average brightness
+    double redness = 0.0;    // the average of red minus the average of green and blue
+};
+
+SkyPatch measureSky(const sf::Image& image, double l, double b, double radiusDeg) {
+    const sf::Vector2u size = image.getSize();
+    const int width = static_cast<int>(size.x), height = static_cast<int>(size.y);
+    // EMMA's layout: the Galactic center in the middle, longitude growing to the right, +90 at the top
+    const double lWrapped = std::remainder(l, 360.0);
+    const int cx = static_cast<int>((lWrapped / 360.0 + 0.5) * width);
+    const int cy = static_cast<int>((0.5 - b / 180.0) * height);
+    const double perDegree = width / 360.0;
+    const int ry = std::max(1, static_cast<int>(radiusDeg * perDegree));
+    // A degree of longitude is cos b degrees on the sky, so the patch is wider in texels away from b = 0
+    const int rx = std::min(width / 2, std::max(1, static_cast<int>(ry / std::cos(b * units::DEG))));
+
+    SkyPatch patch;
+    double sum = 0.0, red = 0.0;
+    int count = 0;
+    for (int dy = -ry; dy <= ry; ++dy) {
+        const int y = cy + dy;
+        if (y < 0 || y >= height) continue;
+        for (int dx = -rx; dx <= rx; ++dx) {
+            const int x = ((cx + dx) % width + width) % width;  // longitude wraps round
+            const sf::Color c = image.getPixel(sf::Vector2u(static_cast<unsigned>(x), static_cast<unsigned>(y)));
+            const double value = (c.r + c.g + c.b) / 3.0;
+            patch.brightest = std::max(patch.brightest, value);
+            sum += value;
+            red += c.r - 0.5 * (c.g + c.b);
+            ++count;
+        }
+    }
+    if (count > 0) {
+        patch.mean = sum / count;
+        patch.redness = red / count;
+    }
+    return patch;
+}
+
+void testSkyOrientation() {
+    // Known things on the sky map EMMA loads, each where it belongs and not at its mirror image across
+    // l = 0. A sky read the wrong way round, or shifted, fails all of them
+    sf::Image image;
+    const std::string path = std::string(EMMA_SOURCE_DIR) + "/textures/sky.jpg";
+    const bool loaded = image.loadFromFile(path);
+    CHECK(loaded, "couldn't load %s", path.c_str());
+    if (!loaded) return;
+    std::printf("  %s: %u x %u\n", path.c_str(), image.getSize().x, image.getSize().y);
+    CHECK(image.getSize().x == 2 * image.getSize().y, "the map is %u x %u, not twice as wide as it's tall",
+          image.getSize().x, image.getSize().y);
+
+    enum class Kind { Star, Cloud, Red };
+    struct Mark {
+        const char* name;
+        double l, b;  // Galactic longitude and latitude, degrees
+        Kind kind;
+    };
+    // Sirius from SIMBAD; the Magellanic Clouds from NED. The Orion Nebula's place is make_sky.py's,
+    // worked out from its right ascension and declination, so it checks the color, not the position
+    const std::vector<Mark> marks = {
+        {"Sirius", 227.23, -8.89, Kind::Star},
+        {"Large Magellanic Cloud", 280.5, -32.9, Kind::Cloud},
+        {"Small Magellanic Cloud", 302.8, -44.3, Kind::Cloud},
+        {"Orion Nebula", 209.04, -19.39, Kind::Red},
+    };
+
+    for (const Mark& m : marks) {
+        switch (m.kind) {
+        case Kind::Star: {
+            // The brightest texel within 0.3 degrees: bright, and at least twice the mirror image's
+            const SkyPatch here = measureSky(image, m.l, m.b, 0.3), mirror = measureSky(image, -m.l, m.b, 0.3);
+            std::printf("  %s: brightest %.0f, at the mirror image %.0f\n", m.name, here.brightest, mirror.brightest);
+            CHECK(here.brightest > 60.0, "%s's brightest texel is only %.0f of 255", m.name, here.brightest);
+            CHECK(here.brightest >= 2.0 * mirror.brightest, "%s is %.0f, its mirror image %.0f", m.name,
+                  here.brightest, mirror.brightest);
+            break;
+        }
+        case Kind::Cloud: {
+            // The average over a degree: at least twice the mirror image's
+            const SkyPatch here = measureSky(image, m.l, m.b, 1.0), mirror = measureSky(image, -m.l, m.b, 1.0);
+            std::printf("  %s: average %.1f, at the mirror image %.1f\n", m.name, here.mean, mirror.mean);
+            CHECK(here.mean >= 2.0 * mirror.mean, "%s averages %.1f, its mirror image %.1f", m.name, here.mean,
+                  mirror.mean);
+            break;
+        }
+        case Kind::Red: {
+            // Redder than the mirror image: the H-alpha glow
+            const SkyPatch here = measureSky(image, m.l, m.b, 0.5), mirror = measureSky(image, -m.l, m.b, 0.5);
+            std::printf("  %s: redness %.1f, at the mirror image %.1f\n", m.name, here.redness, mirror.redness);
+            CHECK(here.redness > mirror.redness, "%s's redness is %.1f, its mirror image's %.1f", m.name,
+                  here.redness, mirror.redness);
+            break;
+        }
+        }
+    }
+}
+
 void testCameraKeepOut() {
     // Where the eye is: distance behind the target, along forward
     auto eyeOf = [](const Camera& c) { return c.target + c.eyeOffset(); };
@@ -573,6 +676,7 @@ const Test TESTS[] = {
     {"sheet_center_clock", testSheetCenterClock},
     {"galaxy_click", testGalaxyClick},
     {"camera_keep_out", testCameraKeepOut},
+    {"sky_orientation", testSkyOrientation},
 };
 
 }
