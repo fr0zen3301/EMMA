@@ -175,7 +175,7 @@ At solar-system scale a planet is much smaller than a pixel, so every body is dr
 
 ### The sky
 
-The background is the real sky, from `textures/sky.jpg`: NASA's Deep Star Maps 2020, drawn from 1.7 billion stars in the Hipparcos-2, Tycho-2 and Gaia DR2 catalogs, with Finkbeiner's (2003) full-sky H-alpha map added for the glowing hydrogen of nebulae. `tools/make_sky.py` turned it into Galactic coordinates with the same matrix as `Galaxy.hpp`, at 8192 × 4096, about one texel per screen pixel. A shader draws it, and the ray tracer reads the same map, so black holes and neutron stars bend the real Milky Way. It turns with the view but stays put while you pan and zoom, as real stars would at their distance. Names on the sky labels 20 things on it, each placed from its catalog position through the same matrix.
+The background is the real sky, from `textures/sky.jpg`: NASA's Deep Star Maps 2020, drawn from 1.7 billion stars in the Hipparcos-2, Tycho-2 and Gaia DR2 catalogs, with Finkbeiner's (2003) full-sky H-alpha map added for the glowing hydrogen of nebulae. It's turned into Galactic coordinates with the same matrix as `Galaxy.hpp`, at 8192 × 4096, about one texel per screen pixel, and comes with the repository, so nothing has to be run to see it. A shader draws it, and the ray tracer reads the same map, so black holes and neutron stars bend the real Milky Way. It turns with the view but stays put while you pan and zoom, as real stars would at their distance. Names on the sky labels 20 things on it, each placed from its catalog position through the same matrix.
 
 ## Accuracy and limits
 
@@ -221,22 +221,6 @@ build\Release\nbody.exe
 In VS Code, install the C/C++ and CMake Tools extensions and open the folder. When CMake Tools asks for a kit, pick the Visual Studio one ending in amd64. Set the build variant to Release, then press F7 to build and Shift+F5 to run.
 
 Release builds on Windows open without a console window. If the font is missing, EMMA falls back to ImGui's built-in font.
-
-### Rebuilding the sky map
-
-Only needed to change the sky: `textures/sky.jpg` is in the repository. It's made from two files, downloaded by hand into `tools/sky-source/`, which git ignores:
-
-- "Deep Star Maps 2020 – Starmap 2020 64k.jpg" (516 MB), from Wikimedia Commons, category "004851: Deep Star Maps 2020 (NASA)". NASA's own server refuses the download.
-- `Halpha_map.fits` (143 MB), the Cartesian 8640 × 4320 version, from NASA's LAMBDA archive.
-
-Then, with Python 3:
-
-```
-pip install numpy pillow astropy
-python tools/make_sky.py
-```
-
-It prints checks that Sirius, the Magellanic Clouds and the Orion Nebula landed where they belong. Don't commit the image if any says WRONG.
 
 ### Tests
 
@@ -333,12 +317,6 @@ EMMA has two parts. The engine, in `engine/`, is built as the `emma_core` librar
 | `app/SkyLabels.hpp` | The names on the sky, with their catalog positions |
 | `app/SurfaceShader.hpp` | The fragment shader that draws a body's real surface, with Earth's night lights and clouds, the Moon's relief and Saturn's rings |
 | `app/Ui.hpp` / `Ui.cpp` | Sidebar, status bar, labels, tooltips and the color theme |
-
-### Tools
-
-| File | Role |
-|------|------|
-| `tools/make_sky.py` | Builds `textures/sky.jpg` from NASA's star map and the H-alpha map (see Rebuilding the sky map) |
 
 ### Build and tests
 

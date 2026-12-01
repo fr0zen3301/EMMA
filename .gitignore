@@ -3,9 +3,6 @@ build/
 imgui.ini
 .DS_Store
 
-# the raw sky maps the sky texture is converted from (hundreds of MB, downloaded by hand)
-tools/sky-source/
-
 # compiled artifacts
 nbody
 *.o

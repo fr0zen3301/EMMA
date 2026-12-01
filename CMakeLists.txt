@@ -83,13 +83,15 @@ if(MSVC)
         $<$<CONFIG:Release>:/ENTRY:mainCRTStartup>)
 endif()
 
-# Copy the fonts and textures next to the program
-add_custom_command(TARGET nbody POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
+# Copy the fonts and textures next to the program on every build, so a changed texture gets
+# there even when no code changed. Only files that differ are copied
+add_custom_target(assets ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             ${CMAKE_CURRENT_SOURCE_DIR}/fonts $<TARGET_FILE_DIR:nbody>/fonts
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             ${CMAKE_CURRENT_SOURCE_DIR}/textures $<TARGET_FILE_DIR:nbody>/textures
     VERBATIM)
+add_dependencies(nbody assets)
 
 # Physics tests. Run: ctest --test-dir build -C Release --output-on-failure
 enable_testing()
