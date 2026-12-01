@@ -9,7 +9,15 @@
 namespace emma {
 
 // Listed in the sidebar in this order. The list of names in Ui.cpp must follow it
-enum class Preset { SolarSystem = 0, AlphaCentauri = 1, GalacticCenter = 2, NeutronStarMerger = 3, Quasar = 4, Empty = 5 };
+enum class Preset {
+    SolarSystem = 0,
+    AlphaCentauri = 1,
+    GalacticCenter = 2,
+    NeutronStarMerger = 3,
+    Quasar = 4,
+    Gargantua = 5,
+    Empty = 6
+};
 
 // How many gas clouds the quasar scene puts in 3C 273's broad-line region
 constexpr std::size_t QUASAR_CLOUDS = 48;

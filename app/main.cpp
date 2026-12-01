@@ -8,6 +8,7 @@
 #include "emma/Constants.hpp"
 #include "emma/Galaxy.hpp"
 #include "emma/Horizons.hpp"
+#include "emma/Kerr.hpp"
 #include "emma/Quasar.hpp"
 #include "emma/Simulation.hpp"
 #include "imgui.h"
@@ -42,14 +43,22 @@ constexpr double ORBIT_RATE = 0.005;        // radians the view turns per px of 
 const sf::Color ARROW_COLOR(217, 207, 255);
 const sf::Color ECLIPTIC_COLOR(217, 207, 255, 70);  // the plane clicks land on in the galaxy view, at its brightest
 constexpr double HOLE_VIEW_DISTANCE = 28.0;  // Rs: how far "Go to" puts the camera from a hole
-constexpr double HOLE_MIN_DISTANCE = 3.0;    // Rs: the closest the camera gets to a hole
+// Rs: the closest the camera gets to a hole. From D Rs away its shadow looks 2.598 sqrt(1 - 1/D) / D
+// wide (the sine of its angular radius), which reaches the 45 degree view's top and bottom at
+// D = 6.22. 6.5 leaves a little space round it, like FOLLOW_MIN_RADII for a body. Closer, the
+// shadow fills the whole view and it looks like falling in
+constexpr double HOLE_MIN_DISTANCE = 6.5;
 constexpr double HOLE_VIEW_TILT = 7.0;       // degrees above the disk that "Go to" looks from
-// Rs: how far "Go to" puts the camera from 3C 273. It looks from Earth's direction, nearly down the
-// jet, so it stands back far enough to see the jet's near end without being inside it
-constexpr double QUASAR_VIEW_DISTANCE = 80.0;
+// Rs: how far "Go to" puts the camera from 3C 273, looking from Earth's direction. From 20 Rs the
+// shadow is about 15 degrees across, a third of the view, with the disk filling the frame round it.
+// The jet's near part passes beside the camera and the rest is behind it
+constexpr double QUASAR_VIEW_DISTANCE = 20.0;
 constexpr float DOUBLE_CLICK_SECONDS = 0.4f; // longest gap between the two clicks of a double-click
 constexpr float GLIDE_SECONDS = 0.4f;        // how long the camera takes to glide to a body
-constexpr double FOLLOW_MIN_RADII = 1.15;    // the closest the camera gets to a body, in its radii
+// The closest the camera gets to a body, in its radii. From 1 / sin(22.5 degrees) = 2.61 radii the
+// whole body spans the 45 degree view top to bottom; 2.7 leaves a little space round it. Closer,
+// it would overfill the view like a wall, which looks the same at every size
+constexpr double FOLLOW_MIN_RADII = 2.7;
 constexpr std::size_t SHEET_MASSES = 32;     // how many of the heaviest bodies bend the grid
 constexpr double NEUTRON_VIEW_RADII = 10.0;  // how far "Go to" puts the camera from a neutron star
 // Turns a second a drawn neutron star makes, on the wall clock. Real ones turn up to 716 times a
@@ -129,11 +138,12 @@ int main(int argc, char** argv) {
         // The merger scene shows the field lines, like the pictures people know
         if (preset == Preset::NeutronStarMerger) state.fieldLines = true;
         // A quasar shines because of its bright disk, so the quasar scene starts with the thin disk and
-        // the jet. Leaving it goes back to the real gas, Sgr A*'s look
-        if (preset == Preset::Quasar) {
+        // the jet. Gargantua has a thin disk too. Leaving either goes back to the real gas, Sgr A*'s look
+        const bool diskScene = preset == Preset::Quasar || preset == Preset::Gargantua;
+        if (diskScene) {
             state.holeLook = 1;
-            state.jet = true;
-        } else if (before == Preset::Quasar) {
+            if (preset == Preset::Quasar) state.jet = true;
+        } else if (before == Preset::Quasar || before == Preset::Gargantua) {
             state.holeLook = 0;
         }
     };
@@ -171,6 +181,7 @@ int main(int argc, char** argv) {
     std::optional<Vector3D> glideFrom;  // where the camera started gliding from
     float glideTime = 0.f;
     std::vector<Renderer::BlackHoleShot> lastHoles;  // where black holes were drawn last frame, for clicks
+    int hiddenBody = -1;  // a body drawn inside a traced hole's picture last frame, Miller's planet: no marker or label
     int neutronStarsAdded = 0;          // for naming the neutron stars you add
 
     // Timing and diagnostics
@@ -226,7 +237,7 @@ int main(int argc, char** argv) {
     // The name of whatever is under a pixel, or empty
     auto nameUnder = [&](sf::Vector2f p) -> std::string {
         const std::vector<Body>& bodies = sim.getBodies();
-        const int i = ui::bodyAt(bodies, camera, frame, p);
+        const int i = ui::bodyAt(bodies, camera, frame, p, hiddenBody);
         if (i >= 0) return bodies[static_cast<std::size_t>(i)].name;
         for (const Renderer::BlackHoleShot& hole : lastHoles)
             if (ui::overBlackHole(hole, p)) return hole.hole.name;
@@ -235,7 +246,21 @@ int main(int argc, char** argv) {
     // A line for a black hole's tooltip saying where it is
     auto holeWhere = [&](const Renderer::BlackHoleShot& shot) -> std::string {
         const std::vector<Body>& bodies = sim.getBodies();
-        char line[240];
+        char line[400];
+        if (shot.orbiterDrawn && shot.hole.orbiter) {
+            // Its marker and tooltip are hidden, so the hole's tooltip says where it went, and its clock
+            const std::size_t o = static_cast<std::size_t>(shot.hole.orbiter->body);
+            if (o < bodies.size() && bodies[o].pinned) {
+                const Body& orbiter = bodies[o];
+                std::snprintf(line, sizeof(line),
+                              "%s is in the picture, 3 px in radius, as far outside the\ninnermost stable orbit, for its "
+                              "share of the gap\nto the horizon, as it is round the real hole.\n"
+                              "Its clock: 1 hour there is %s far away",
+                              orbiter.name.c_str(),
+                              ui::formatDuration(1.0 / 24.0 / orbiter.pinned->clockRate).c_str());
+                return line;
+            }
+        }
         if (sim.preset() == Preset::Quasar && shot.hole.name == quasar::NAME) {
             // How far, and how bright for its mass
             const double suns = quasar::L5100_W / quasar::SOLAR_LUMINOSITY_W;
@@ -692,6 +717,15 @@ int main(int argc, char** argv) {
             sight.name = b.name;
             sight.kind = b.description();
             sight.body = static_cast<int>(i);
+            // A body on an exact orbit round this hole, Miller's planet, is drawn in its traced picture
+            for (std::size_t j = 0; j < sim.getBodies().size(); ++j) {
+                const Body& o = sim.getBodies()[j];
+                if (!o.pinned || (o.pinned->center - b.position).magnitude() > b.radius) continue;
+                sight.orbiter = Renderer::BlackHoleSight::Orbiter{frame.place(o.position),
+                                                                  o.pinned->radius / kerr::lengthAU(b.mass),
+                                                                  static_cast<int>(j)};
+                break;
+            }
             sights.push_back(sight);
         }
         // Only ray trace the one that looks biggest
@@ -765,11 +799,19 @@ int main(int argc, char** argv) {
                 tracedLook.jetLorentz = quasar::JET_LORENTZ;
                 tracedLook.jetIndex = quasar::JET_SPECTRAL_INDEX;
             }
+            // Gargantua can be drawn the way the film showed it
+            if (state.gargantuaLook == 1 && sim.preset() == Preset::Gargantua && sights[traced].name == kerr::NAME)
+                tracedLook.filmLook = true;
             holes.push_back(renderer.drawBlackHole(window, camera, frame, tracedLook, sights[traced], true));
         }
         for (std::size_t k = 0; k < sights.size(); ++k)
             if (k != traced) holes.push_back(renderer.drawBlackHole(window, camera, frame, look, sights[k], false));
         lastHoles = holes;
+        // A body drawn in a traced hole's picture gets no marker, label or tooltip of its own: in flat space
+        // it would sit inside the shadow
+        hiddenBody = -1;
+        for (const Renderer::BlackHoleShot& h : holes)
+            if (h.orbiterDrawn && h.hole.orbiter) hiddenBody = h.hole.orbiter->body;
         clockSlowdown = -1.0;
         if (state.showGrid && state.bendGrid) {
             // The masses that bend the grid: the heaviest bodies, plus Sgr A* in the solar system
@@ -795,11 +837,11 @@ int main(int argc, char** argv) {
         } else if (state.showGrid) {
             renderer.drawGrid(window, camera);
         }
-        if (state.showTrails) renderer.drawTrails(window, camera, frame, sim.getBodies());
+        if (state.showTrails) renderer.drawTrails(window, camera, frame, sim.getBodies(), hiddenBody);
         // Surfaces turn with the date (year 2000 if there's no calendar)
         renderer.drawBodies(window, camera, frame, sim.getBodies(),
-                            sim.hasCalendar() ? sim.epoch() + sim.time() : units::J2000_JD, tracedStar,
-                            companionStar);
+                            sim.hasCalendar() ? sim.epoch() + sim.time() : units::J2000_JD,
+                            tracedStar >= 0 ? tracedStar : hiddenBody, companionStar);
         renderer.drawFlashes(window, camera, frame, sim.flashes);
         if (frame.galactic && frame.velocity.lengthSquared() > 0.0) {
             // An arrow showing which way the solar system is heading
@@ -866,20 +908,20 @@ int main(int argc, char** argv) {
         if (state.skyNames && state.skyBrightness > 0.f && !bentView) ui::drawSkyLabels(camera, frame);
 
         if (state.showLabels) {
-            ui::drawLabels(camera, frame, sim.getBodies());
+            ui::drawLabels(camera, frame, sim.getBodies(), hiddenBody);
             for (const Renderer::BlackHoleShot& h : holes) ui::drawBlackHoleLabel(camera, h);
         }
         if (hovering) {
             // A body in front of a black hole gets the tooltip
             const Renderer::BlackHoleShot* overHole = nullptr;
-            if (ui::bodyAt(sim.getBodies(), camera, frame, mouse) < 0)
+            if (ui::bodyAt(sim.getBodies(), camera, frame, mouse, hiddenBody) < 0)
                 for (const Renderer::BlackHoleShot& h : holes)
                     if (ui::overBlackHole(h, mouse)) {
                         overHole = &h;
                         break;
                     }
             if (overHole) ui::drawBlackHoleTooltip(*overHole, holeWhere(*overHole));
-            else ui::drawBodyTooltip(sim, camera, frame, mouse);
+            else ui::drawBodyTooltip(sim, camera, frame, mouse, hiddenBody);
         }
 
         ImGui::SFML::Render(window);

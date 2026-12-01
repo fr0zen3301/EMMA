@@ -19,6 +19,7 @@ struct World {
 
     void moveToBarycenter();         // puts the center of mass at the origin, at rest
     void recordTrails();             // adds a trail point for each body that has turned enough
+    void placePinned();              // puts bodies on exact orbits where the time says they are
     double kineticEnergy() const;    // Msun AU^2 / day^2
     Vector3D angularMomentum() const;  // Msun AU^2 / day, about the origin
 };

@@ -5,6 +5,7 @@
 #include "emma/BlackHole.hpp"
 #include "emma/Calendar.hpp"
 #include "emma/Constants.hpp"
+#include "emma/Kerr.hpp"
 #include "emma/NeutronStar.hpp"
 #include "imgui.h"
 #include "imgui-SFML.h"
@@ -251,7 +252,8 @@ void addTab(UiState& st) {
         ImGui::SliderFloat("##mass", &st.massExponent, -10.f, 2.f, massLabel.c_str());
         break;
     case BodyType::BlackHole:
-        ImGui::SliderFloat("##holemass", &st.holeMassExponent, 0.f, 10.f, massLabel.c_str());
+        // Up to 10^11: past TON 618, the heaviest hole measured, at 4 to 7 x 10^10 depending on the method
+        ImGui::SliderFloat("##holemass", &st.holeMassExponent, 0.f, 11.f, massLabel.c_str());
         break;
     case BodyType::NeutronStar:
         ImGui::SliderFloat("##neutronmass", &st.neutronMass, static_cast<float>(neutronstar::MIN_MASS),
@@ -357,19 +359,8 @@ void viewTab(UiState& st, const Stats& stats, Preset preset, const std::vector<B
                                 ? printf_string("%.0f%%%%", 100.0 * static_cast<double>(st.skyBrightness))
                                 : std::string("Off");
     ImGui::SliderFloat("##sky", &st.skyBrightness, 0.f, 1.f, sky.c_str(), ImGuiSliderFlags_NoRoundToFormat);
-    tip("The real sky, from NASA's Deep Star Maps and a map of the glowing hydrogen, seen from where the "
-        "camera is: the stars within 100 pc move, and far from the Sun the rest fades out. Lower it to see "
-        "what an eye sees");
-    if (st.skyBrightness > 0.f) {
-        ImGui::Indent();
-        ImGui::Checkbox("Names on the sky", &st.skyNames);
-        tip("Galaxies, nebulae and the brightest stars. Hidden while a black hole or neutron star bends the "
-            "view, since they'd point where things would be without the bending");
-        ImGui::Checkbox("Sun's sky everywhere", &st.sunSkyEverywhere);
-        tip("The sky as seen from the Sun, wherever the camera is. Off, the Galactic center, the merger and the "
-            "quasar have black skies: from there our sky has faded out, and nobody has mapped theirs");
-        ImGui::Unindent();
-    }
+    tip("The real sky as seen from the Sun, from NASA's Deep Star Maps and a map of the glowing hydrogen, with "
+        "the names of galaxies, nebulae and the brightest stars. Lower it to see what an eye sees");
 
     if (preset == Preset::SolarSystem) {
         ImGui::Checkbox("Galaxy view", &st.galaxyView);
@@ -463,10 +454,18 @@ void blackHoleTab(UiState& st, Preset preset, const char* holeName) {
         const std::string go = std::string("Go to ") + holeName;
         if (ImGui::Button(go.c_str(), ImVec2(-FLT_MIN, 0.f))) st.goToHoleRequested = true;
         if (preset == Preset::SolarSystem) tip("Jump 8.15 kpc to the Galactic center and look at the hole");
-        else if (preset == Preset::Quasar) tip("Look at it from Earth's direction, 80 Rs away");
+        else if (preset == Preset::Quasar) tip("Look at it from Earth's direction, 20 Rs away");
         else tip("Jump to it and look at the hole");
     }
     const bool quasarScene = preset == Preset::Quasar;
+    if (preset == Preset::Gargantua) {
+        segmented("##gargantua", st.gargantuaLook, {"Thorne's spin", "The film's"},
+                  {"Within 1 part in 100 trillion of the fastest spin, drawn at 0.9999, past which the picture "
+                   "doesn't change: the shadow flattened on one side, the disk brighter on the side coming "
+                   "toward you",
+                   "As the film showed it: spin 0.6, and no Doppler or gravitational shift, so the disk is "
+                   "evenly bright (James et al. 2015)"});
+    }
     segmented("##look", st.holeLook, {"Real gas", "Thin disk", "No disk"},
               {quasarScene ? "The dim hot gas of a hole that's barely eating, like Sgr A*"
                            : "The dim hot gas Sgr A* really has",
@@ -487,7 +486,9 @@ void blackHoleTab(UiState& st, Preset preset, const char* holeName) {
     ImGui::SetNextItemWidth(-1.f);
     const std::string exposure = printf_string("%.1fx", std::pow(2.0, static_cast<double>(st.holeBrightness)));
     ImGui::SliderFloat("##holebrightness", &st.holeBrightness, -2.f, 2.f, exposure.c_str());
-    hint("Up close, the biggest-looking hole is ray traced.");
+    hint("Up close, the biggest-looking hole is ray traced. A spinning one bends light its own way.");
+    if (preset == Preset::Gargantua && st.gargantuaLook == 1)
+        hint("The film's look leaves out Doppler and gravity's shifts, whatever the Doppler box says.");
     if (quasarScene && st.jet)
         hint("Turn the view to look at the jet from the side and it all but disappears: its light is beamed "
              "forward, along its motion.");
@@ -580,7 +581,8 @@ void drawSidebar(UiState& st, emma::Clock& clock, const Stats& stats, Preset pre
     // The system, with Reset beside it
     // In Preset's order, so an entry's place in the list is its preset's number
     static const char* const names[] = {"Solar system", "Alpha Centauri", "Sgr A* and the S-stars",
-                                        "Neutron star merger", "Quasar 3C 273", "Empty space"};
+                                        "Neutron star merger", "Quasar 3C 273", "Gargantua (Interstellar)",
+                                        "Empty space"};
     constexpr float RESET_WIDTH = 56.f;
     int current = static_cast<int>(preset);
     ImGui::SetNextItemWidth(-(RESET_WIDTH + style.ItemSpacing.x));
@@ -604,6 +606,11 @@ void drawSidebar(UiState& st, emma::Clock& clock, const Stats& stats, Preset pre
     case Preset::Quasar:
         hint("The first quasar found: a black hole of 260 million Suns, 550 Mpc away, and the gas clouds GRAVITY "
              "saw orbiting it. Go to it from the Black holes tab to see its disk and jet.");
+        break;
+    case Preset::Gargantua:
+        hint("Kip Thorne's Gargantua from Interstellar: 100 million Suns, spinning almost as fast as a black hole "
+             "can, and Miller's planet, where an hour lasts seven years far away. Go to it from the Black holes "
+             "tab to see its shadow flattened by the spin.");
         break;
     case Preset::Empty: hint("Nothing yet. Click to add bodies."); break;
     }
@@ -695,11 +702,14 @@ void drawStatusBar(const Simulation& sim, const Camera& camera, const SceneFrame
     ImGui::End();
 }
 
-void drawLabels(const Camera& camera, const SceneFrame& frame, const std::vector<Body>& bodies) {
+void drawLabels(const Camera& camera, const SceneFrame& frame, const std::vector<Body>& bodies, int skip) {
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     const ImU32 color = ImGui::GetColorU32(ImVec4(0.78f, 0.78f, 0.84f, 0.85f));
     for (const Body& b : bodies) {
         if (!b.isNamed() || b.isBlackHole()) continue;  // black holes get their labels elsewhere
+        if (skip >= 0 && static_cast<std::size_t>(skip) < bodies.size() &&
+            &b == &bodies[static_cast<std::size_t>(skip)])
+            continue;
         const Vector3D at = frame.place(b.position);
         const std::optional<sf::Vector2f> p = camera.toScreen(at);
         if (!p || !camera.viewport.contains(*p)) continue;
@@ -764,15 +774,36 @@ void drawBlackHoleTooltip(const Renderer::BlackHoleShot& shot, const std::string
     ImGui::TextColored(ACCENT, "%s", h.name.empty() ? h.kind.c_str() : h.name.c_str());
     if (!h.name.empty()) ImGui::TextDisabled("%s", h.kind.c_str());
     ImGui::Text("Mass: %s", formatMass(h.mass).c_str());
-    ImGui::Text("Horizon radius: %.0f km", blackhole::horizonRadiusAU(h.mass, h.spin) * units::KM_PER_AU);
-    if (h.spin > 0.0)
+    // Past the 0.998 the sidebar allows, as for Gargantua, the horizon comes from the exact formula
+    const bool pastLimit = h.spin > blackhole::MAX_SPIN;
+    const double horizonAU = pastLimit ? kerr::horizon(1.0 - h.spin) * kerr::lengthAU(h.mass)
+                                       : blackhole::horizonRadiusAU(h.mass, h.spin);
+    ImGui::Text("Horizon radius: %s", formatDistance(horizonAU).c_str());
+    if (pastLimit)
+        ImGui::Text("Spin: %.0e short of the maximum", 1.0 - h.spin);
+    else if (h.spin > 0.0)
         ImGui::Text("Spin: %.3f", h.spin);
     else
         ImGui::Text("Spin: none");
-    ImGui::Text("Shadow radius: %s", formatDistance(blackhole::SHADOW_RADIUS * rs).c_str());
+    if (h.spin > 0.0) {
+        // A spinning hole's shadow isn't round. Seen from its equator, its edge is closer on the side
+        // turning toward you
+        const double d = 1.0 - h.spin, unit = kerr::lengthAU(h.mass);
+        ImGui::Text("Shadow, seen from its equator: %s from the middle",
+                    formatDistance(kerr::shadowEdge(d, true) * unit).c_str());
+        ImGui::Text("on the side turning toward you, %s on the other",
+                    formatDistance(kerr::shadowEdge(d, false) * unit).c_str());
+    } else {
+        ImGui::Text("Shadow radius: %s", formatDistance(blackhole::SHADOW_RADIUS * rs).c_str());
+    }
     if (!where.empty()) ImGui::TextUnformatted(where.c_str());
     if (shot.rayTraced) ImGui::TextDisabled("Ray traced from %.0f Rs away", shot.eyeDistance / rs);
-    if (h.spin > 0.0) ImGui::TextDisabled("Drawn as a hole that doesn't spin");
+    if (shot.spinning && shot.filmLook)
+        ImGui::TextDisabled("The film's look: spin 0.6, no Doppler or gravitational shift");
+    else if (shot.spinning && shot.spinDrawn < h.spin)
+        ImGui::TextDisabled("Drawn at spin %.4f: closer to 1, the picture doesn't change", shot.spinDrawn);
+    else if (shot.spinning)
+        ImGui::TextDisabled("Drawn with a spinning hole's light paths");
     ImGui::EndTooltip();
 }
 
@@ -782,7 +813,7 @@ void drawTag(const Camera& camera, const Vector3D& at, const char* text) {
     ImGui::GetBackgroundDrawList()->AddText(ImVec2(p->x + 6.f, p->y - 8.f), ImGui::GetColorU32(MUTED), text);
 }
 
-int bodyAt(const std::vector<Body>& bodies, const Camera& camera, const SceneFrame& frame, sf::Vector2f at) {
+int bodyAt(const std::vector<Body>& bodies, const Camera& camera, const SceneFrame& frame, sf::Vector2f at, int skip) {
     struct Hit {
         std::size_t index;
         sf::Vector2f p;
@@ -791,7 +822,7 @@ int bodyAt(const std::vector<Body>& bodies, const Camera& camera, const SceneFra
     };
     std::vector<Hit> hits;
     for (std::size_t i = 0; i < bodies.size(); ++i) {
-        if (bodies[i].isBlackHole()) continue;
+        if (bodies[i].isBlackHole() || static_cast<int>(i) == skip) continue;
         const Vector3D w = frame.place(bodies[i].position);
         const std::optional<sf::Vector2f> p = camera.toScreen(w);
         if (!p) continue;
@@ -817,9 +848,10 @@ int bodyAt(const std::vector<Body>& bodies, const Camera& camera, const SceneFra
     return best;
 }
 
-void drawBodyTooltip(const Simulation& sim, const Camera& camera, const SceneFrame& frame, sf::Vector2f mouse) {
+void drawBodyTooltip(const Simulation& sim, const Camera& camera, const SceneFrame& frame, sf::Vector2f mouse,
+                     int skip) {
     const std::vector<Body>& bodies = sim.getBodies();
-    const int hit = bodyAt(bodies, camera, frame, mouse);
+    const int hit = bodyAt(bodies, camera, frame, mouse, skip);
     if (hit < 0) return;
 
     const Body& b = bodies[static_cast<std::size_t>(hit)];
@@ -832,6 +864,10 @@ void drawBodyTooltip(const Simulation& sim, const Camera& camera, const SceneFra
     else
         ImGui::Text("Mass: not measured");
     if (b.radius > 0.0) ImGui::Text("Radius: %.0f km", b.radius * units::KM_PER_AU);
+    // On an exact orbit near a spinning hole, its clock runs slow against a far-away one
+    if (b.pinned && b.pinned->clockRate > 0.0 && b.pinned->clockRate < 1.0)
+        ImGui::Text("Clock: 1 hour here is %s far away",
+                    formatDuration(1.0 / 24.0 / b.pinned->clockRate).c_str());
     // What it's made of and its layers, for the kinds that have them so far
     const std::string made = b.composition();
     if (!made.empty()) ImGui::Text("Composition by mass: %s", made.c_str());

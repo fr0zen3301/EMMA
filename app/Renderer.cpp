@@ -5,6 +5,8 @@
 #include "SurfaceShader.hpp"
 #include "emma/BlackHole.hpp"
 #include "emma/Galaxy.hpp"
+#include "emma/Kerr.hpp"
+#include "emma/KerrRay.hpp"
 #include "emma/NeutronStar.hpp"
 #include "emma/Quasar.hpp"
 #include "emma/Spin.hpp"
@@ -66,6 +68,12 @@ constexpr double BEAM_RADII = 20.0;                   // and this many star radi
 // A quasar's jet is drawn this far out from the hole, in Rs. A drawing choice: the real jet runs on
 // much farther
 constexpr double JET_LENGTH_RS = 60.0;
+
+// A spinning hole's disk reaches out to here, in GM/c^2: the shader's KERR_DISK_OUT
+constexpr double KERR_DISK_OUT = 28.0;
+// Miller's planet's radius in a traced picture, in px from wherever the camera is, like a marker.
+// Thorne gives no size, and a real planet would be far under a pixel
+constexpr double ORBITER_PX = 3.0;
 
 // Real surfaces
 constexpr double SURFACE_FROM_PX = 3.0;    // show the real surface once a body is this many px
@@ -449,9 +457,11 @@ float Renderer::screenRadius(double mass, double radiusAU, double pxPerAU) {
 }
 
 void Renderer::drawTrails(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
-                          const std::vector<Body>& bodies) {
+                          const std::vector<Body>& bodies, int skip) {
     lines.clear();
-    for (const Body& b : bodies) {
+    for (std::size_t index = 0; index < bodies.size(); ++index) {
+        if (static_cast<int>(index) == skip) continue;
+        const Body& b = bodies[index];
         const std::size_t n = b.trail.size();
         if (n == 0) continue;
         auto alpha = [n](std::size_t k) { return static_cast<std::uint8_t>(170 * k / n); };
@@ -755,9 +765,35 @@ Renderer::BlackHoleShot Renderer::drawBlackHole(sf::RenderTarget& target, const 
     const double distance = std::max(eye.magnitude() / rs, 1.01);  // Rs
     const double shadowPx = shadowPixels(camera, hole.center, hole.mass);
 
+    // A spinning hole has its own light paths, unless light isn't bent at all. Gargantua is drawn at
+    // spin 1 - DRAWN_SHORTFALL, which floats can hold, or as the film showed it
+    std::optional<KerrPicture> spinning;
+    if (hole.spin > 0.0 && look.bendLight) {
+        KerrPicture k;
+        k.shifts = !look.filmLook;
+        k.shortfall = look.filmLook ? 1.0 - kerr::FILM_SPIN : std::max(1.0 - hole.spin, kerr::DRAWN_SHORTFALL);
+        if (hole.orbiter) {
+            const Vector3D toward = frame.toGalactic(hole.orbiter->center - hole.center);
+            if (toward.lengthSquared() > 0.0) {
+                k.hasOrbiter = true;
+                k.orbiterDirection = toward.normalized();
+                k.orbiterRadius = kerr::drawnOrbitRadius(hole.orbiter->radius, 1.0 - hole.spin, k.shortfall);
+                k.orbiterSize = ORBITER_PX * (2.0 * distance) / camera.focal();  // GM/c^2 is half an Rs
+            }
+        }
+        spinning = k;
+    }
+
     // Up close, ray trace the whole view (the bending shows even if the hole is off screen)
     if (mayTrace && shadowPx >= TRACE_FROM_PX)
-        shot.rayTraced = traceBlackHole(target, camera, frame, look, hole.axis, eye / rs, distance);
+        shot.rayTraced = traceBlackHole(target, camera, frame, look, hole.axis, eye / rs, distance, nullptr,
+                                        spinning ? &*spinning : nullptr);
+    if (shot.rayTraced && spinning) {
+        shot.spinning = true;
+        shot.spinDrawn = 1.0 - spinning->shortfall;
+        shot.filmLook = look.filmLook;
+        shot.orbiterDrawn = spinning->hasOrbiter;
+    }
 
     const Vector3D c = camera.toCamera(hole.center);
     if (!camera.inFront(c)) return shot;
@@ -863,9 +899,26 @@ bool Renderer::prepareRayTracing() {
     return traceState == TraceState::Ready;
 }
 
+void Renderer::prepareDiskFlux(double shortfall) {
+    if (shortfall == diskFluxShortfall) return;
+    // Samples closer together near the inner edge, where the brightness rises from 0 to its peak: sample k
+    // is at in + (out - in) (k / 63)^2. The shader's kerrFlux reads them back the same way
+    const double in = kerr::innermostStableOrbit(shortfall);
+    const std::size_t n = diskFluxTable.size();
+    std::array<double, 64> flux{};
+    double peak = 0.0;
+    for (std::size_t k = 0; k < n; ++k) {
+        const double u = static_cast<double>(k) / static_cast<double>(n - 1);
+        flux[k] = kerr::diskFlux(in + (KERR_DISK_OUT - in) * u * u, shortfall);
+        peak = std::max(peak, flux[k]);
+    }
+    for (std::size_t k = 0; k < n; ++k) diskFluxTable[k] = peak > 0.0 ? static_cast<float>(flux[k] / peak) : 0.f;
+    diskFluxShortfall = shortfall;
+}
+
 bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
                               const BlackHoleLook& look, const Vector3D& holeAxis, const Vector3D& eyeRs,
-                              double distanceRs, const StarPicture* stars) {
+                              double distanceRs, const StarPicture* stars, const KerrPicture* spinning) {
     if (!prepareRayTracing()) return false;
     const StarFace* star = stars ? &stars->first : nullptr;
     const StarFace* second = stars && stars->second ? &*stars->second : nullptr;
@@ -881,7 +934,7 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
     // Neutron stars move on their own, so for them only the camera's own settings do, and their
     // motion below asks for a new picture without dropping to half resolution
     const Vector3D axis = holeAxis.normalized();
-    const std::array<double, 23> key = {star ? 0.0 : eye.x / distanceRs,
+    const std::array<double, 25> key = {star ? 0.0 : eye.x / distanceRs,
                                         star ? 0.0 : eye.y / distanceRs,
                                         star ? 0.0 : eye.z / distanceRs,
                                         std::log(star ? stars->viewDistance : distanceRs),
@@ -903,7 +956,9 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
                                         star ? star->surface : 0.0,
                                         static_cast<double>(skyBrightness),
                                         look.jetLorentz,
-                                        look.jetIndex};
+                                        look.jetIndex,
+                                        spinning ? spinning->shortfall : 2.0,
+                                        spinning && !spinning->shifts ? 1.0 : 0.0};
     bool changed = !tracedOnce;
     for (std::size_t i = 0; i < key.size() && !changed; ++i) changed = std::abs(key[i] - traceKey[i]) > 1e-9;
     if (changed) {
@@ -924,6 +979,12 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
                   zero.x, zero.y, zero.z,
                   stars->fieldLines ? 1.0 : 0.0, stars->glare ? 1.0 : 0.0, stars->lineWidth,
                   0.0, 0.0, 0.0};
+    }
+    // Miller's planet goes round, so the picture is drawn again as it moves
+    if (spinning && spinning->hasOrbiter) {
+        motion[21] = spinning->orbiterDirection.x;
+        motion[22] = spinning->orbiterDirection.y;
+        motion[23] = spinning->orbiterDirection.z;
     }
     bool moved = false;
     for (std::size_t i = 0; i < motion.size() && !moved; ++i) moved = std::abs(motion[i] - motionKey[i]) > 1e-9;
@@ -1017,6 +1078,45 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
         s.setUniform("uJetBeta", look.jetLorentz > 1.0 ? static_cast<float>(quasar::speedFromLorentz(look.jetLorentz)) : 0.f);
         s.setUniform("uJetIndex", static_cast<float>(look.jetIndex));
         s.setUniform("uJetLength", static_cast<float>(JET_LENGTH_RS));
+
+        // A spinning hole. The shader works in GM/c^2 in the hole's own frame, axis1, axis2, axis
+        float spin = 0.f, shortfall = 1.f, diskIn = 6.f, capture = 3.f;
+        Vector3D planet;
+        float planetSize = 0.f;
+        if (spinning) {
+            const double a = 1.0 - spinning->shortfall;
+            spin = static_cast<float>(a);
+            shortfall = static_cast<float>(spinning->shortfall);
+            diskIn = static_cast<float>(kerr::innermostStableOrbit(spinning->shortfall));
+            capture = static_cast<float>(kerr::captureRadius(spinning->shortfall));
+            prepareDiskFlux(spinning->shortfall);
+            auto local = [&](const Vector3D& g) { return Vector3D(g.dot(axis1), g.dot(axis2), g.dot(axis)); };
+            // The eye's own shift, for a clock standing still there: 1 / sqrt(1 - 2r / Sigma), with
+            // Sigma = r^2 + a^2 cos^2(theta). The film's look has none
+            const Vector3D e = local(eye) * 2.0;
+            const double r = kerr::radiusAt(kerr::Vec<double>{e.x, e.y, e.z}, a);
+            const double c = r > 0.0 ? e.z / r : 0.0;
+            const double sigma = r * r + a * a * c * c;
+            const double eyeShift = spinning->shifts ? 1.0 / std::sqrt(std::max(1.0 - 2.0 * r / sigma, 1e-6)) : 1.0;
+            s.setUniform("uEyeShift", static_cast<float>(eyeShift));
+            if (spinning->hasOrbiter) {
+                // In the equator, at its own angle round the axis. In these coordinates a point at
+                // Boyer-Lindquist r in the equator is sqrt(r^2 + a^2) from the middle
+                const Vector3D d = local(spinning->orbiterDirection);
+                const double around = std::atan2(d.y, d.x);
+                const double ro = spinning->orbiterRadius;
+                planet = Vector3D(std::cos(around), std::sin(around), 0.0) * std::sqrt(ro * ro + a * a);
+                planetSize = static_cast<float>(spinning->orbiterSize);
+            }
+        }
+        s.setUniform("uSpin", spin);
+        s.setUniform("uShortfall", shortfall);
+        s.setUniform("uShifts", spinning && !spinning->shifts ? 0.f : 1.f);
+        s.setUniform("uDiskIn", diskIn);
+        s.setUniform("uCapture", capture);
+        s.setUniformArray("uFlux", diskFluxTable.data(), diskFluxTable.size());
+        s.setUniform("uPlanet", glsl(planet));
+        s.setUniform("uPlanetRadius", planetSize);
 
         // One rectangle over the whole picture; the shader colors every pixel
         sf::VertexArray quad(sf::PrimitiveType::TriangleStrip, 4);

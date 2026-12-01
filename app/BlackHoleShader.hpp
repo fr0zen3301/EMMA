@@ -2,7 +2,8 @@
 
 // The GPU program that ray traces a black hole, or one or two neutron stars. Each pixel follows
 // its light ray backward from the eye, bending around the mass. Lengths are in Schwarzschild
-// radii (of the first star, for neutron stars). Written for GLSL 1.10, the version SFML uses
+// radii (of the first star, for neutron stars). A spinning hole has its own light paths, in
+// traceKerr, in units of GM/c^2. Written for GLSL 1.10, the version SFML uses
 inline constexpr const char* BLACK_HOLE_SHADER = R"(
 uniform vec2 uCenter;      // the middle of the picture, in pixels
 uniform float uFocal;      // focal length, in pixels
@@ -51,6 +52,16 @@ uniform float uGlare;      // 1 = add a camera's glare round the stars
 uniform float uJetBeta;    // the jet's speed, a fraction of c; 0 = no jet
 uniform float uJetIndex;   // its spectral index: its light falls as frequency^-uJetIndex
 uniform float uJetLength;  // how far out it's drawn
+
+// A spinning hole, drawn by traceKerr. Lengths in GM/c^2, in the hole's own frame: uAxis1, uAxis2, uAxis
+uniform float uSpin;       // the spin a it's drawn with; 0 = it doesn't spin, and main's own loop draws it
+uniform float uShortfall;  // 1 - a, passed on its own so 1 - a^2 keeps its digits
+uniform float uShifts;     // 1 = gravity and motion shift the light's color and brightness; 0 = the film's look
+uniform float uDiskIn;     // the disk's inner edge, the innermost stable orbit
+uniform float uCapture;    // inside this a ray can only fall in: the photon orbit going round with the spin
+uniform float uFlux[64];   // the disk's brightness from uDiskIn out to KERR_DISK_OUT, its peak 1 (Renderer.cpp)
+uniform vec3 uPlanet;      // Miller's planet's center
+uniform float uPlanetRadius;  // its drawn radius; 0 = none
 
 const float PI = 3.14159265;
 const float SQRT_PI = 1.7724539;
@@ -242,9 +253,272 @@ float jetGlow(vec3 p, vec3 toEye, float ds) {
     return JET_GLOW * boost * fade * w / (SQRT_PI * we * we) * exp(-d * d / (we * we));
 }
 
+// ---------------------------------------------------------------------------- Spinning holes
+// The same light paths as engine/include/emma/KerrRay.hpp, which the tests run in floats to check
+// this: keep the two the same. Lengths in GM/c^2, twice the Rs used above
+const int KERR_STEPS = 2400;       // KerrRay.hpp's MAX_STEPS
+const float KERR_STEP = 0.05;      // a step moves the ray 5% of r through space: STEP_FRACTION
+const float KERR_MIN_STEP = 0.01;  // MIN_STEP
+const float KERR_DISK_OUT = 28.0;  // the disk's outer edge, the same 14 Rs as DISK_OUT
+const float T_SUN = 5772.0;        // kelvin, the Sun's surface: Gargantua's disk is about as hot at its hottest
+const vec3 PLANET_TINT = vec3(0.43, 0.63, 0.78);  // Miller's planet's marker color, 110, 160, 200
+// The disk's light goes through a logarithmic curve, like a photograph's, showing this many factors of
+// ten below its peak. Its brightness falls as 1/r^3 from near the inner edge, about 10^4 down by its
+// outer edge, far more than the 1 - exp(-x) curve the old disk uses can show. A drawing choice
+const float KERR_DECADES = 4.0;
+
+// The Boyer-Lindquist r at a point in Kerr-Schild coordinates, as radiusAt in KerrRay.hpp
+float ksRadius(vec3 x, float a) {
+    float a2 = a * a;
+    float z2 = x.z * x.z;
+    float big = dot(x, x) - a2;
+    float q = sqrt(big * big + 4.0 * a2 * z2);
+    float r2 = 0.0;
+    if (big > 0.0) r2 = 0.5 * (big + q);
+    else if (q - big > 0.0) r2 = 2.0 * a2 * z2 / (q - big);
+    return sqrt(r2);
+}
+
+// f and l, the part of the metric the hole adds to flat space, as fieldAt
+void kerrField(vec3 x, float a, out float r, out float f, out vec3 l) {
+    r = max(ksRadius(x, a), 0.001);
+    float w = r * r + a * a;
+    f = 2.0 * r * r * r / (r * r * r * r + a * a * x.z * x.z);
+    l = vec3((r * x.x + a * x.y) / w, (r * x.y - a * x.x) / w, x.z / r);
+}
+
+// How fast a ray's position and momentum change, as rates in KerrRay.hpp
+void kerrRates(vec3 x, vec3 p, float a, out vec3 dx, out vec3 dp) {
+    float r;
+    float f;
+    vec3 l;
+    kerrField(x, a, r, f, l);
+    float r2 = r * r;
+    float a2 = a * a;
+    float z = x.z;
+    float w = r2 + a2;
+    float s = r2 * r2 + a2 * z * z;
+    float k1 = 1.0 + dot(l, p);
+    vec3 dr = vec3(x.x * r * r2, x.y * r * r2, z * r * w) / s;
+    vec3 df = dr * (2.0 * r2 * (3.0 * a2 * z * z - r2 * r2) / (s * s)) +
+              vec3(0.0, 0.0, -4.0 * a2 * z * r * r2 / (s * s));
+    float along = x.x * p.x + x.y * p.y;
+    float turn = x.y * p.x - x.x * p.y;
+    float dkdr = along / w - 2.0 * r * (r * along + a * turn) / (w * w) - z * p.z / r2;
+    vec3 dk = vec3((r * p.x - a * p.y) / w, (r * p.y + a * p.x) / w, p.z / r) + dr * dkdr;
+    dx = p - l * (f * k1);
+    dp = df * (0.5 * k1 * k1) + dk * (f * k1);
+}
+
+// Galactic directions into the hole's frame, which spins round its z, and back
+vec3 kerrLocal(vec3 g) { return vec3(dot(g, uAxis1), dot(g, uAxis2), dot(g, uAxis)); }
+vec3 kerrGalactic(vec3 l) { return l.x * uAxis1 + l.y * uAxis2 + l.z * uAxis; }
+
+// How fast a clock on a circular orbit in the equator runs against a far-away one, written as
+// orbitClockRate in Kerr.hpp so it keeps its digits near the horizon
+float kerrClock(float r) {
+    float s = sqrt(r);
+    float sMinus1 = (r - 1.0) / (s + 1.0);
+    float inside = sMinus1 * sMinus1 * (s + 2.0) - 2.0 * uShortfall;
+    return inside > 0.0 ? pow(r, 0.75) * sqrt(inside) / (r * s + uSpin) : 0.0;
+}
+
+// The disk's brightness at r, from the table: sample k is at uDiskIn + (out - in) (k / 63)^2, closer
+// together near the inner edge, where it changes fastest
+float kerrFlux(float r) {
+    float u = sqrt(clamp((r - uDiskIn) / (KERR_DISK_OUT - uDiskIn), 0.0, 1.0)) * 63.0;
+    float k = min(floor(u), 62.0);
+    int i = int(k);
+    return mix(uFlux[i], uFlux[i + 1], u - k);
+}
+
+// The shift of light from gas going round the axis at angular speed omega at radius r, where c is
+// the cosine of the angle from the axis, reaching a far-away eye with impact parameter b:
+// 1 / (u^t (1 - omega b)), with u^t from the real hole's metric. 0 where nothing can go round that slowly
+float kerrGasShift(float r, float c, float omega, float b) {
+    float a = uSpin;
+    float sigma = r * r + a * a * c * c;
+    float s2 = 1.0 - c * c;
+    float gtt = -(1.0 - 2.0 * r / sigma);
+    float gtp = -2.0 * a * r * s2 / sigma;
+    float gpp = (r * r + a * a + 2.0 * a * a * r * s2 / sigma) * s2;
+    float norm = -(gtt + 2.0 * gtp * omega + gpp * omega * omega);
+    if (norm <= 0.0) return 0.0;
+    return sqrt(norm) / max(1.0 - omega * b, 0.001);
+}
+
+// Light b, with its peak at 1, on the logarithmic curve: 1 at the peak, 0 at KERR_DECADES factors of
+// ten below it
+float logTone(float b) {
+    return clamp(1.0 + log(max(b, 1e-12)) / (KERR_DECADES * log(10.0)), 0.0, 1.0);
+}
+
+// One pixel's color round a spinning hole. dir is the pixel's direction, Galactic. The ray is followed
+// forward in time round a hole spinning the other way, which traces the same path as following the
+// light backward round the real one (cameraRay in KerrRay.hpp)
+vec3 traceKerr(vec3 dir) {
+    float at = -uSpin;
+    float rPlus = 1.0 + sqrt(uShortfall * (2.0 - uShortfall));
+    vec3 x = kerrLocal(uEye) * 2.0;
+    vec3 n = kerrLocal(dir);
+
+    // Its starting momentum, moving along n with energy 1
+    float r0;
+    float f0;
+    vec3 l0;
+    kerrField(x, at, r0, f0, l0);
+    float c0 = dot(l0, n);
+    float big = 1.0 + f0 * c0 * c0;
+    float v0 = (-f0 * c0 + sqrt(f0 * f0 * c0 * c0 - big * (f0 - 1.0))) / big;
+    float lu = 1.0 + v0 * c0;
+    vec3 p = (n * v0 + l0 * (f0 * lu)) / (1.0 - f0 * lu);
+    // Its impact parameter round the real hole, which stays the same all along
+    float b = -(x.x * p.y - x.y * p.x);
+    float escape = 2.0 * uEscape;
+
+    vec3 light = vec3(0.0);  // light from the thin disk
+    float cover = 0.0;       // how much the disk blocks what's behind it
+    float glow = 0.0;        // light from the gas
+    float jet = 0.0;         // light from a jet
+    vec3 heading = n;        // the ray's direction of travel when it escapes
+    // 1 = fell in, 2 = escaped, 3 = hidden behind the disk, 4 = hit the planet
+    int stop = 0;
+
+    for (int i = 0; i < KERR_STEPS; i++) {
+        vec3 k1x;
+        vec3 k1p;
+        vec3 k2x;
+        vec3 k2p;
+        vec3 k3x;
+        vec3 k3p;
+        vec3 k4x;
+        vec3 k4p;
+        kerrRates(x, p, at, k1x, k1p);
+        // How far through space this step goes, then that distance in the ray's parameter: near the
+        // horizon light covers many units of distance per unit of parameter (stepRay in KerrRay.hpp)
+        float r = ksRadius(x, at);
+        float h = max(KERR_STEP * r, KERR_MIN_STEP);
+        // Short steps near the planet, so a ray can't step over it
+        if (uPlanetRadius > 0.0) h = min(h, max(length(x - uPlanet) - uPlanetRadius, 0.3 * uPlanetRadius));
+        h /= max(length(k1x), 0.000001);
+        kerrRates(x + k1x * (0.5 * h), p + k1p * (0.5 * h), at, k2x, k2p);
+        kerrRates(x + k2x * (0.5 * h), p + k2p * (0.5 * h), at, k3x, k3p);
+        kerrRates(x + k3x * h, p + k3p * h, at, k4x, k4p);
+        vec3 xn = x + (k1x + 2.0 * k2x + 2.0 * k3x + k4x) * (h / 6.0);
+        vec3 pn = p + (k1p + 2.0 * k2p + 2.0 * k3p + k4p) * (h / 6.0);
+
+        if (uLook > 0.5 && uLook < 1.5 && x.z * xn.z < 0.0) {
+            // The ray crossed the equator during this step. In these coordinates the equator's r is
+            // sqrt(x^2 + y^2 - a^2)
+            vec3 q = mix(x, xn, x.z / (x.z - xn.z));
+            float rc = sqrt(max(dot(q.xy, q.xy) - uSpin * uSpin, 0.0));
+            if (rc > uDiskIn && rc < KERR_DISK_OUT) {
+                float flux = kerrFlux(rc);
+                float g = 1.0;
+                if (uShifts > 0.5) {
+                    // The gas goes round on circular orbits. With Doppler off, only its clock's slowing
+                    // shifts its light, the same for every direction
+                    float omega = 1.0 / (rc * sqrt(rc) + uSpin);
+                    g = kerrClock(rc) * uEyeShift;
+                    if (uDoppler > 0.5) g /= max(1.0 - omega * b, 0.001);
+                }
+                float angle = atan(q.y, q.x);
+                float streaks = 0.7 + 0.3 * noise(rc * 2.5 + 1.6 * sin(2.0 * angle + rc * 0.35));
+                // Its color from its temperature, shifted by g; its brightness, shifted by g^4, on the log curve
+                float bright = flux * g * g * g * g * streaks * uExposure;
+                vec3 c = blackbody(T_SUN * pow(flux, 0.25) * g) * logTone(bright);
+                float alpha = smoothstep(uDiskIn, 1.1 * uDiskIn, rc) *
+                              (1.0 - smoothstep(KERR_DISK_OUT - 10.0, KERR_DISK_OUT, rc)) * 0.97;
+                light += (1.0 - cover) * alpha * c;
+                cover += (1.0 - cover) * alpha;
+            }
+        }
+
+        if (uLook < 0.5) {
+            // See-through gas, as in main, measured in Rs so it's as bright. It goes round at 0.8 of
+            // the circular orbits' speed
+            vec3 m = 0.5 * (x + xn);
+            float rm = ksRadius(m, at);
+            if (rm > rPlus && rm < 400.0) {
+                float cz = m.z / rm;
+                float rs = 0.5 * rm;
+                float zs = 0.5 * m.z;
+                float thick = 0.6 * rs;
+                float j = pow(rs, -2.5) * exp(-0.5 * zs * zs / (thick * thick)) * smoothstep(rPlus, 1.8 * rPlus, rm);
+                float g = 1.0;
+                if (uShifts > 0.5)
+                    g = kerrGasShift(rm, cz, 0.8 / (rm * sqrt(rm) + uSpin), uDoppler > 0.5 ? b : 0.0) * uEyeShift;
+                glow += j * g * g * g * g * 0.5 * length(xn - x);
+            }
+        }
+
+        if (uJetBeta > 0.0) {
+            // jetGlow works in Rs and Galactic directions
+            float ds = 0.5 * length(xn - x);
+            vec3 mid = kerrGalactic(0.5 * (x + xn)) * 0.5;
+            jet += (1.0 - cover) * jetGlow(mid, -normalize(kerrGalactic(xn - x)), ds) * ds;
+        }
+
+        if (uPlanetRadius > 0.0) {
+            vec3 y = xn - uPlanet;
+            if (dot(y, y) < uPlanetRadius * uPlanetRadius) {
+                // Back up to where the straight step meets the planet's surface, as for a neutron star
+                vec3 d = xn - x;
+                vec3 yp = x - uPlanet;
+                float qa = dot(d, d);
+                float qb = dot(yp, d);
+                float qc = dot(yp, yp) - uPlanetRadius * uPlanetRadius;
+                x = x + d * ((-qb - sqrt(max(0.0, qb * qb - qa * qc))) / qa);
+                stop = 4;
+                break;
+            }
+        }
+
+        x = xn;
+        p = pn;
+        float rn = ksRadius(x, at);
+        if (rn < uCapture) { stop = 1; break; }  // it can only fall in from here (captureRadius in KerrRay.hpp)
+        if (rn > escape) {
+            vec3 dpOut;
+            kerrRates(x, p, at, heading, dpOut);
+            if (dot(x, heading) > 0.0) { stop = 2; break; }
+        }
+        if (cover > 0.995) { stop = 3; break; }
+    }
+
+    vec3 skyLight = sky(normalize(kerrGalactic(heading)));  // every pixel, see sky()
+    vec3 background = stop == 2 ? skyLight : vec3(0.0);
+    if (stop == 4) {
+        // Miller's planet, drawn as a marker in its own color, brighter on the side facing the hole. Its
+        // real light would leave a clock running slow on a planet moving at a good share of c: shifted
+        // like the gas's, it would be all but black from most directions. Its light still comes along the
+        // bent paths, so it shows where the hole's gravity puts it
+        vec3 normal = normalize(x - uPlanet);
+        background = PLANET_TINT * (0.6 + 0.4 * max(dot(normal, -normalize(uPlanet)), 0.0));
+    }
+
+    vec3 color;
+    if (uLook < 0.5) {
+        float k = 1.0 - exp(-glow * uExposure * 2.0);
+        color = heat(k) + background * (1.0 - k);
+    } else if (uLook < 1.5) {
+        color = clamp(light + background * (1.0 - cover), 0.0, 1.0);  // the disk's light is on the log curve already
+    } else {
+        color = background;
+    }
+    color += (vec3(1.0) - color) * (vec3(1.0) - exp(-JET_COLOR * jet * uExposure));
+    return color;
+}
+
 void main() {
     vec2 q = gl_FragCoord.xy - uCenter;
     vec3 v = normalize(uForward * uFocal + uRight * q.x + uUp * q.y);
+    // A spinning hole has its own light paths. uSpin is the same for every pixel, so all of them
+    // take the same branch, which sky() needs
+    if (uSpin > 0.0) {
+        gl_FragColor = vec4(traceKerr(v), 1.0);
+        return;
+    }
     vec3 x = uEye;
     vec3 h = cross(x, v);
     float h2 = dot(h, h);

@@ -16,6 +16,8 @@ Its light at a wavelength of 5,100 ångströms alone is 8.43 × 10⁴⁵ erg/s (
 
 3C 273's black hole has 2.6 × 10⁸ solar masses, measured from the gas orbiting it (GRAVITY Collaboration 2018). Its Schwarzschild radius, 2GM/c², is 5.13 AU, about the size of Jupiter's orbit.
 
+That's a middling mass for a quasar. 3C 273 is known for being the first found and the brightest in our sky, not the heaviest. The heaviest measured is in the quasar TON 618: 40.7 billion solar masses from the width of its C IV line, or 66 billion from an older measurement of its Hβ line, so 150 to 250 times 3C 273's. Models of holes that grew by feeding put a ceiling near 50 billion solar masses. EMMA's Add tab goes up to 100 billion.
+
 Gas falling toward the hole can't fall straight in: it has angular momentum, so it settles into a flat, spinning disk. Each ring of the disk turns a little faster than the ring outside it, so neighboring rings rub, the gas heats up, and it slowly spirals inward as it loses energy. A thin disk like this (Shakura & Sunyaev 1973) gives off most of its light from near its inner edge, a few Schwarzschild radii out, where the gas is hottest. EMMA's Thin disk look already draws one, with the brightness and temperature that model gives across it.
 
 Sgr A*, the black hole at the center of the Milky Way, is the same kind of object as 3C 273's, 60 times lighter, and barely eating. Its gas is thin and dim, which is EMMA's Real gas look. A quasar is a hole in its busy phase.
@@ -102,11 +104,11 @@ Decision: the clouds are bodies at their measured distances, so they orbit at th
 
 Problem: Go to looks at other holes from just above their disk. From there 3C 273's jet is side-on and almost invisible, dimmed a thousandfold by its own motion.
 
-Decision: Go to looks at 3C 273 from Earth's direction, the view we have, 12° off the jet. It stands 80 Rs back, so the jet's near end, which points toward the camera, stays in front of it. Turning the view to the side shows the jet fade.
+Decision: Go to looks at 3C 273 from Earth's direction, the view we have, 12° off the jet, from 20 Rs, about 100 AU. That's what a person floating there would see: the shadow about 15° across, a third of the view, and the disk filling the frame round it. How big a hole looks depends only on how many of its own Schwarzschild radii away you are, so from 20 Rs any hole looks this big. The jet's near part streaks past beside the camera. Turning the view to the side shows the jet fade, and scrolling in goes as close as 6.5 Rs, where the shadow fills the view.
 
 ### The sky there
 
-3C 273 is 550 Mpc away. From there the Sun's sky has faded out completely, and the sky of 3C 273's own galaxy isn't mapped, so the sky is black, as it is in the merger scene (`personal/sky-elsewhere-draft.md`). Sun's sky everywhere shows ours instead. In the solar system, Names on the sky marks where 3C 273 is, in Virgo.
+3C 273 is 550 Mpc away. From there the Sun's sky would have faded out completely, and the sky of 3C 273's own galaxy isn't mapped. EMMA shows the sky as seen from the Sun in every scene, so behind 3C 273 you see our Milky Way. In the solar system, the names on the sky mark where 3C 273 is, in Virgo.
 
 ### Time
 
@@ -118,7 +120,7 @@ The innermost clouds go round in about 29 years and the outermost in about 1,500
 2. Go to 3C 273. The disk is almost face-on and the jet points nearly at you. Right-drag to turn the view to the side and watch the jet fade.
 3. Turn Doppler off. The far side of the jet appears, as bright as the near side, which is how the jet would look if it weren't moving. The disk loses its bright side too.
 4. Turn Bend light off to see the disk without gravity bending its far side into view.
-5. In the solar system, turn on Names on the sky and find 3C 273 in Virgo.
+5. In the solar system, find 3C 273's name on the sky, in Virgo.
 
 ## Glossary
 
@@ -165,4 +167,5 @@ The innermost clouds go round in about 29 years and the outermost in about 1,500
 - N. I. Shakura & R. A. Sunyaev (1973), A&A 24, 337: the thin disk.
 - The Eddington luminosity, 1.26 × 10³⁸ erg/s per solar mass: lecture notes on black hole binary astrophysics, arXiv 1807.11489, equation 5.18.
 - 3C 273's coordinates and redshift, 0.158339: the Whole Earth Blazar Telescope's 3C 273 page. Its luminosity distance, 749 Mpc, and the Third Cambridge Catalogue's date: Wikipedia's 3C 273 article, which takes the distance from NED.
+- TON 618's two mass estimates, and the ceiling near 50 billion solar masses: Wikipedia's TON 618 article and its list of the most massive black holes.
 - Constants: CODATA 2018 for the proton's mass and the Thomson cross-section, and the IAU 2015 nominal values for the Sun.

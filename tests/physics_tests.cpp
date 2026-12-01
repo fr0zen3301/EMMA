@@ -12,6 +12,8 @@
 #include "emma/Gravity.hpp"
 #include "emma/Horizons.hpp"
 #include "emma/IAS15Integrator.hpp"
+#include "emma/Kerr.hpp"
+#include "emma/KerrRay.hpp"
 #include "emma/NeutronStar.hpp"
 #include "emma/Octree.hpp"
 #include "emma/Quasar.hpp"
@@ -1309,16 +1311,20 @@ void testQuasar3C273() {
     CHECK(relative(sim.lookDirection(), sky.away) < 1e-12, "the camera doesn't start out looking from Earth");
 
     // The clouds: circular orbits, tipped at most 45 degrees from the disk, going round the same way,
-    // from 0.23 of the mean radius out, and averaging close to GRAVITY's 145 light-days
+    // from 0.23 of the mean radius out, and averaging close to GRAVITY's 145 light-days. A circular
+    // orbit's speed includes relativity's extra pull, v^2 = GM/r + k RELATIVITY_PULL M^2 / r^2, with k
+    // the relativity factor the scene was loaded with
     const double mean = quasar::BLR_RADIUS_LIGHT_DAYS * quasar::AU_PER_LIGHT_DAY;
     const double mu = units::G * quasar::MASS;
+    const double pull = sim.relativity() * Gravity::RELATIVITY_PULL * quasar::MASS * quasar::MASS;
     double sum = 0.0, worstCircle = 0.0, steepest = 0.0, innermost = 1e300;
     for (std::size_t i = 1; i < bodies.size(); ++i) {
         const Body& c = bodies[i];
         const double r = c.position.magnitude();
         sum += r;
         innermost = std::min(innermost, r);
-        worstCircle = std::max(worstCircle, std::abs(c.velocity.lengthSquared() * r / mu - 1.0) +
+        const double circular = mu / r + pull / (r * r);  // the circular speed, squared
+        worstCircle = std::max(worstCircle, std::abs(c.velocity.lengthSquared() / circular - 1.0) +
                                                 std::abs(c.position.dot(c.velocity)) / (r * c.velocity.magnitude()));
         const Vector3D normal = c.position.cross(c.velocity).normalized();
         steepest = std::max(steepest, std::acos(std::clamp(normal.dot(axis), -1.0, 1.0)) / units::DEG);
@@ -1354,6 +1360,265 @@ void testQuasar3C273() {
     }
     std::printf("  after 30 years, the clouds' distances changed by at most %.2e\n", drift);
     CHECK(drift < 1e-4, "after 30 years a cloud's distance changed by %.2e", drift);
+}
+
+void testKerrOrbits() {
+    // Without spin (shortfall 1): the horizon at 2, the innermost stable orbit at 6, a clock there
+    // at sqrt(1 - 3/6) of the far rate, and orbits going round at Kepler's rate, r^(-3/2)
+    CHECK(std::abs(kerr::horizon(1.0) - 2.0) < 1e-15, "without spin the horizon is at %.15f", kerr::horizon(1.0));
+    CHECK(std::abs(kerr::innermostStableOrbit(1.0) - 6.0) < 1e-12, "without spin the innermost stable orbit is at %.12f",
+          kerr::innermostStableOrbit(1.0));
+    CHECK(std::abs(kerr::orbitClockRate(6.0, 1.0) - std::sqrt(0.5)) < 1e-14, "at 6 a clock runs at %.15f",
+          kerr::orbitClockRate(6.0, 1.0));
+    CHECK(relative(kerr::orbitAngularSpeed(6.0, 1.0), std::pow(6.0, -1.5)) < 1e-14, "at 6 the orbit isn't Kepler's");
+
+    // At spin 0.998, the most a hole gets by swallowing a disk, the innermost stable orbit is at
+    // 1.237 (Thorne 1974)
+    const double thorne = kerr::innermostStableOrbit(0.002);
+    std::printf("  innermost stable orbit: 6 without spin, %.4f at 0.998\n", thorne);
+    CHECK(std::abs(thorne - 1.237) < 5e-4, "at spin 0.998 the innermost stable orbit is at %.4f, expected 1.237", thorne);
+
+    // At the maximum both meet at 1. Just short of it, the innermost stable orbit is 1 + (4 (1 - a))^(1/3)
+    // to first order, which checks the formula keeps its digits at Gargantua's spin
+    CHECK(std::abs(kerr::horizon(0.0) - 1.0) < 1e-15 && std::abs(kerr::innermostStableOrbit(0.0) - 1.0) < 1e-12,
+          "at the maximum the horizon and the innermost stable orbit aren't both at 1");
+    const double d = kerr::SPIN_SHORTFALL;
+    const double gap = kerr::innermostStableOrbit(d) - 1.0;
+    std::printf("  at 1 - %.0e: horizon 1 + %.3e, innermost stable orbit 1 + %.4e, first order 1 + %.4e\n", d,
+                kerr::horizon(d) - 1.0, gap, std::cbrt(4.0 * d));
+    CHECK(relative(gap, std::cbrt(4.0 * d)) < 1e-3, "just short of the maximum the innermost stable orbit is 1 + %.4e, "
+          "expected about 1 + %.4e", gap, std::cbrt(4.0 * d));
+
+    // GM/c^3 for the Sun is 4.925490947 microseconds (IAU)
+    const double sunTime = kerr::timeDays(1.0) * units::SECONDS_PER_DAY;
+    CHECK(relative(sunTime, 4.925490947e-6) < 1e-8, "GM/c^3 for the Sun came out %.10e s", sunTime);
+}
+
+void testMillersPlanet() {
+    // Thorne: one hour on Miller's planet is seven years far away, and it goes round in about 1.7 hours
+    const double d = kerr::SPIN_SHORTFALL;
+    const double r = kerr::radiusForClockRate(1.0 / kerr::MILLER_SLOWDOWN, d);
+    const double isco = kerr::innermostStableOrbit(d);
+    const double hours = 2.0 * units::PI / kerr::orbitAngularSpeed(r, d) * kerr::timeDays(kerr::MASS) * 24.0;
+    std::printf("  orbit at 1 + %.4e GM/c^2, innermost stable orbit 1 + %.4e; clock %.0f times slow; one orbit %.3f h\n",
+                r - 1.0, isco - 1.0, 1.0 / kerr::orbitClockRate(r, d), hours);
+    CHECK(relative(kerr::orbitClockRate(r, d), 1.0 / kerr::MILLER_SLOWDOWN) < 1e-9,
+          "the orbit's clock runs %.6f times slow, expected 61,362", 1.0 / kerr::orbitClockRate(r, d));
+    CHECK(r > isco && r - 1.0 < 2.0 * (isco - 1.0), "the orbit isn't just outside the innermost stable orbit");
+    CHECK(std::abs(hours - 1.7) < 0.05, "one orbit takes %.3f h, Thorne gives about 1.7", hours);
+
+    // The scene: Gargantua's horizon inside the orbit, and an hour later the planet is still on it,
+    // as far round as its rate says, with nothing swallowed
+    Simulation sim;
+    sim.load(Preset::Gargantua);
+    CHECK(sim.getBodyCount() == 2, "the scene has %zu bodies, expected Gargantua and Miller's planet",
+          sim.getBodyCount());
+    if (sim.getBodyCount() != 2) return;
+    const double unit = kerr::lengthAU(kerr::MASS);
+    const Body& hole = find(sim, kerr::NAME);
+    CHECK(hole.isBlackHole() && relative(hole.radius, kerr::horizon(d) * unit) < 1e-12,
+          "Gargantua's horizon is %.9f AU, expected %.9f", hole.radius, kerr::horizon(d) * unit);
+    while (sim.time() < 1.0 / 24.0) sim.step();
+    CHECK(sim.getBodyCount() == 2, "after an hour there are %zu bodies", sim.getBodyCount());
+    const Body& miller = find(sim, kerr::MILLER);
+    const double angle = miller.pinned->phase + miller.pinned->rate * sim.time();
+    const Vector3D expected = Vector3D(std::cos(angle), std::sin(angle), 0.0) * (r * unit);
+    CHECK(relative(miller.position, expected) < 1e-12, "after an hour Miller's planet is %.2e off its orbit",
+          relative(miller.position, expected));
+    CHECK(miller.position.magnitude() > hole.radius, "Miller's planet is inside the horizon");
+}
+
+// The shadow's edge along a spinning hole's equator, found with the light paths the shader uses. Rays
+// leave an eye distance GM/c^2 away in the equator, all pointing the same way, side by side: the hole
+// spins round +z, the eye is at -y looking along +y, and side -1 is the side turning toward it. Halving
+// the gap between an offset that falls in and one that escapes 40 times finds the edge, which comes back
+// as the light's impact parameter b. A ray still going after maxSteps counts as fallen in: the shader
+// draws it black. Rays stop inside the photon orbit going round with the spin, as in the shader. Real is
+// double for the exact paths and float for the shader's
+template <typename Real>
+double tracedShadowEdge(double shortfall, double side, double distance, double escape, int maxSteps) {
+    using V = kerr::Vec<Real>;
+    const Real spin = Real(1.0 - shortfall);
+    const Real horizon = kerr::captureRadius(Real(shortfall));
+    auto ray = [&](double offset) {
+        return kerr::cameraRay(V{Real(side * offset), Real(-distance), Real(0)}, V{Real(0), Real(1), Real(0)}, spin);
+    };
+    double in = 0.0, out = 12.0;
+    for (int i = 0; i < 40; ++i) {
+        const double mid = 0.5 * (in + out);
+        kerr::Photon<Real> photon = ray(mid);
+        if (kerr::traceRay(photon, horizon, Real(escape), maxSteps) == kerr::End::Escaped) out = mid;
+        else in = mid;
+    }
+    return static_cast<double>(kerr::impactParameter(ray(out)));
+}
+
+// Page & Thorne's disk brightness from its definition, F = -(1/r) dOmega/dr (E - Omega L)^-2 times the
+// integral of (E - Omega L) dL/dr from the innermost stable orbit out to r, worked out numerically.
+// 1/r is the square root of the metric's determinant in the equator (Page & Thorne 1974)
+double pageThorneFlux(double r, double shortfall) {
+    const double a = 1.0 - shortfall, in = kerr::innermostStableOrbit(shortfall);
+    auto omega = [&](double x) { return 1.0 / (x * std::sqrt(x) + a); };
+    auto energy = [&](double x) { return kerr::orbitEnergy(x, shortfall); };
+    auto momentum = [&](double x) { return kerr::orbitAngularMomentum(x, shortfall); };
+    auto slope = [](auto f, double x) {
+        const double h = 1e-5 * x;
+        return (f(x + h) - f(x - h)) / (2.0 * h);
+    };
+    // Simpson's rule
+    const int n = 4000;
+    const double step = (r - in) / n;
+    double sum = 0.0;
+    for (int i = 0; i <= n; ++i) {
+        const double x = in + i * step;
+        const double weight = (i == 0 || i == n) ? 1.0 : (i % 2 ? 4.0 : 2.0);
+        sum += weight * (energy(x) - omega(x) * momentum(x)) * slope(momentum, x);
+    }
+    const double integral = sum * step / 3.0;
+    const double gap = energy(r) - omega(r) * momentum(r);
+    return -slope(omega, r) / (gap * gap) * integral / r;
+}
+
+void testKerrLight() {
+    // Light stays light along a path: H, 0 at the start, stays 0 through up to MAX_STEPS steps past a spin 0.9 hole
+    kerr::Photon<double> grazing = kerr::cameraRay(kerr::Vec<double>{-3.0, -56.0, 0.4}, kerr::Vec<double>{0.0, 1.0, 0.0}, 0.9);
+    const double startH = kerr::hamiltonian(grazing);
+    kerr::traceRay(grazing, kerr::horizon(0.1), 200.0);
+    std::printf("  H at the start %.1e, after the ray %.1e\n", startH, kerr::hamiltonian(grazing));
+    CHECK(std::abs(startH) < 1e-12, "a ray starts with H = %.2e, not 0", startH);
+    // Runge-Kutta's own error, after hundreds of steps close to the hole. The edges below check the paths directly
+    CHECK(std::abs(kerr::hamiltonian(grazing)) < 1e-5, "H drifted to %.2e along a ray", kerr::hamiltonian(grazing));
+
+    // Without spin these paths give the old tracer's shadow, sqrt(27) GM/c^2, or 2.598 Rs, on both sides
+    CHECK(relative(2.0 * blackhole::SHADOW_RADIUS, std::sqrt(27.0)) < 1e-12, "SHADOW_RADIUS isn't sqrt(27)/2");
+    for (const double side : {1.0, -1.0}) {
+        const double b = tracedShadowEdge<double>(1.0, side, 56.0, 70.0, 20000);
+        std::printf("  no spin, side %+.0f: edge at b = %.5f, sqrt(27) = %.5f\n", side, b, std::sqrt(27.0));
+        CHECK(std::abs(std::abs(b) - std::sqrt(27.0)) < 1e-3, "without spin the edge is at %.5f, expected sqrt(27)", b);
+    }
+
+    // The edge formula against the general one for spherical photon orbits (Bardeen 1973; Teo 2003),
+    // b = -(r^3 - 3r^2 + a^2 r + a^2) / (a (r - 1)), which needs a above 0. At the maximum, 2 and 7
+    for (const double d : {0.5, 0.1, 0.002}) {
+        const double a = 1.0 - d;
+        for (const bool prograde : {true, false}) {
+            const double r = kerr::photonOrbit(d, prograde);
+            const double general = -(r * r * r - 3.0 * r * r + a * a * r + a * a) / (a * (r - 1.0));
+            const double edge = prograde ? kerr::shadowEdge(d, true) : -kerr::shadowEdge(d, false);
+            CHECK(relative(edge, general) < 1e-10, "at spin %.3f the %s edge is %.10f, the general formula %.10f", a,
+                  prograde ? "prograde" : "retrograde", edge, general);
+        }
+    }
+    CHECK(std::abs(kerr::shadowEdge(0.0, true) - 2.0) < 1e-12 && std::abs(kerr::shadowEdge(0.0, false) - 7.0) < 1e-12,
+          "at the maximum the edges are %.12f and %.12f, expected 2 and 7", kerr::shadowEdge(0.0, true),
+          kerr::shadowEdge(0.0, false));
+
+    // With spin, the traced edges land on the photon orbits' impact parameters, and the near one is on the
+    // side turning toward the eye: the flattened edge. Light going round with the spin, b > 0, gets closer
+    for (const double d : {0.5, 0.1, 0.002}) {
+        const double toward = tracedShadowEdge<double>(d, -1.0, 56.0, 70.0, 20000);
+        const double away = tracedShadowEdge<double>(d, 1.0, 56.0, 70.0, 20000);
+        std::printf("  spin %.3f: edges at b = %+.4f and %+.4f, from the photon orbits %+.4f and %+.4f\n", 1.0 - d,
+                    toward, away, kerr::shadowEdge(d, true), -kerr::shadowEdge(d, false));
+        CHECK(std::abs(toward - kerr::shadowEdge(d, true)) < 2e-3,
+              "at spin %.3f the edge turning toward the eye is at b = %.5f, expected %.5f", 1.0 - d, toward,
+              kerr::shadowEdge(d, true));
+        CHECK(std::abs(away + kerr::shadowEdge(d, false)) < 2e-3,
+              "at spin %.3f the edge turning away is at b = %.5f, expected %.5f", 1.0 - d, away,
+              -kerr::shadowEdge(d, false));
+    }
+}
+
+void testKerrDisk() {
+    for (const double d : {1.0, 0.5, 0.1, 0.002}) {
+        const double a = 1.0 - d, in = kerr::innermostStableOrbit(d);
+        // Dark at the inner edge, where the gas stops orbiting and falls in
+        CHECK(kerr::diskFlux(in, d) == 0.0 && kerr::diskFlux(0.9 * in, d) == 0.0,
+              "at spin %.3f the disk shines at or inside its inner edge", a);
+        // Far out, the disk round an ordinary star: 3 / (2 r^3). The logarithms fall off slowly, so far is far
+        const double far = 1e12;
+        const double newton = kerr::diskFlux(far, d) * far * far * far / 1.5;
+        CHECK(std::abs(newton - 1.0) < 1e-3, "at spin %.3f the disk far out is %.5f of Newton's", a, newton);
+        // In between, the closed form against Page & Thorne's integral
+        for (const double k : {1.2, 2.0, 5.0}) {
+            const double r = k * in;
+            const double closed = kerr::diskFlux(r, d), integral = pageThorneFlux(r, d);
+            CHECK(relative(closed, integral) < 1e-6, "at spin %.3f, r = %.3f, the disk is %.8e, the integral %.8e", a, r,
+                  closed, integral);
+        }
+    }
+    // Where a disk without spin is brightest: the closed form's peak
+    double peakR = 0.0, peak = 0.0;
+    for (double r = 6.0; r < 30.0; r += 1e-3)
+        if (kerr::diskFlux(r, 1.0) > peak) {
+            peak = kerr::diskFlux(r, 1.0);
+            peakR = r;
+        }
+    std::printf("  without spin the disk is brightest at r = %.2f GM/c^2\n", peakR);
+
+    // The light's shift from the gas, against the tested one for a hole that doesn't spin (black_hole_doppler):
+    // light leaving straight ahead or straight behind the gas has b = +-r / sqrt(1 - 2/r)
+    for (const double r : {6.0, 10.0, 20.0}) {
+        const double v = blackhole::orbitSpeed(0.5 * r);
+        for (const double sign : {1.0, -1.0}) {
+            const double b = sign * r / std::sqrt(1.0 - 2.0 / r);
+            const double spinning = kerr::diskShift(r, b, 1.0);
+            const double old = blackhole::frequencyShift(0.5 * r, v, sign, 1e30);
+            CHECK(relative(spinning, old) < 1e-12, "at r = %.0f the shift is %.12f, the old tracer's %.12f", r, spinning,
+                  old);
+        }
+        CHECK(relative(kerr::diskShift(r, 0.0, 1.0), kerr::orbitClockRate(r, 1.0)) < 1e-14,
+              "light leaving sideways isn't shifted by the clock rate alone");
+    }
+}
+
+void testKerrSpinCap() {
+    // One pixel, as an impact parameter, from the Go to distance: 28 Rs, 56 GM/c^2 (HOLE_VIEW_DISTANCE in
+    // main.cpp), with a focal length of about 1050 points (the 45 degree view, 870 points tall)
+    constexpr double GO_TO = 56.0, FOCAL = 1050.0, ESCAPE = 80.0;  // the shader's escape: 40 Rs
+    const double pixel = GO_TO / FOCAL;
+    // For each spin: the exact edge, and where the shader's step budget puts it in doubles and in floats.
+    // If doubles and floats agree but both miss, the budget is short, not the precision
+    for (const double d : {2e-3, 1e-3, 3e-4, 1e-4, 1e-5}) {
+        const double exact = kerr::shadowEdge(d, true);
+        const double inDoubles = tracedShadowEdge<double>(d, -1.0, GO_TO, ESCAPE, kerr::MAX_STEPS);
+        const double inFloats = tracedShadowEdge<float>(d, -1.0, GO_TO, ESCAPE, kerr::MAX_STEPS);
+        std::printf("  spin 1 - %.0e: flattened edge at %.4f, %.2f px from the maximum's; with %d steps, doubles "
+                    "%+.2f px, floats %+.2f px\n",
+                    d, exact, (exact - 2.0) / pixel, kerr::MAX_STEPS, (inDoubles - exact) / pixel,
+                    (inFloats - exact) / pixel);
+    }
+    const double d = kerr::DRAWN_SHORTFALL;
+    // How many steps the drawn spin's flattened edge needs, in floats
+    for (const int budget : {600, 1200, 2400, 4800, 9600}) {
+        const double edge = tracedShadowEdge<float>(d, -1.0, GO_TO, ESCAPE, budget);
+        std::printf("  spin 1 - %.0e, %d steps: floats draw the edge %+.2f px off\n", d, budget,
+                    (edge - kerr::shadowEdge(d, true)) / pixel);
+    }
+    // Spinning closer to 1 moves the flattened edge less than half a pixel
+    CHECK((kerr::shadowEdge(d, true) - 2.0) / pixel < 0.5,
+          "at the drawn spin the edge is %.2f px from the maximum's", (kerr::shadowEdge(d, true) - 2.0) / pixel);
+    // Floats are precise enough: they put the edge where doubles with the same budget do
+    const double toward = tracedShadowEdge<float>(d, -1.0, GO_TO, ESCAPE, kerr::MAX_STEPS);
+    const double towardDoubles = tracedShadowEdge<double>(d, -1.0, GO_TO, ESCAPE, kerr::MAX_STEPS);
+    CHECK(std::abs(toward - towardDoubles) < 0.1 * pixel, "floats draw the flattened edge %.2f px from doubles",
+          (toward - towardDoubles) / pixel);
+    // What you see: the drawn flattened edge within a pixel of Thorne's, at the maximum, 2. The drawn spin
+    // and the step budget each move it a little outward
+    std::printf("  drawn: flattened edge at %.4f, %.2f px from Thorne's\n", toward, (toward - 2.0) / pixel);
+    CHECK((toward - 2.0) / pixel < 1.0, "the flattened edge is drawn %.2f px from Thorne's", (toward - 2.0) / pixel);
+    // The far edge is nowhere near the horizon, and lands within a pixel of the exact one
+    const double away = tracedShadowEdge<float>(d, 1.0, GO_TO, ESCAPE, kerr::MAX_STEPS);
+    CHECK(std::abs(away + kerr::shadowEdge(d, false)) < pixel,
+          "in floats the far edge is drawn at %.4f, %.2f px from %.4f", away,
+          (away + kerr::shadowEdge(d, false)) / pixel, -kerr::shadowEdge(d, false));
+    // Miller's planet, drawn at that spin, stays outside its horizon and innermost stable orbit
+    const double miller = kerr::radiusForClockRate(1.0 / kerr::MILLER_SLOWDOWN, kerr::SPIN_SHORTFALL);
+    const double drawnAt = kerr::drawnOrbitRadius(miller, kerr::SPIN_SHORTFALL, d);
+    std::printf("  Miller's planet drawn at r = %.4f, the drawn hole's innermost stable orbit %.4f, its clock %.0f "
+                "times slow there\n",
+                drawnAt, kerr::innermostStableOrbit(d), 1.0 / kerr::orbitClockRate(drawnAt, d));
+    CHECK(drawnAt > kerr::innermostStableOrbit(d), "Miller's planet is drawn inside the innermost stable orbit");
 }
 
 struct Test {
@@ -1408,6 +1673,11 @@ const Test TESTS[] = {
     {"quasar_beaming", testQuasarBeaming},
     {"eddington_luminosity", testEddingtonLuminosity},
     {"quasar_3c273", testQuasar3C273},
+    {"kerr_orbits", testKerrOrbits},
+    {"millers_planet", testMillersPlanet},
+    {"kerr_light", testKerrLight},
+    {"kerr_disk", testKerrDisk},
+    {"kerr_spin_cap", testKerrSpinCap},
 };
 
 }

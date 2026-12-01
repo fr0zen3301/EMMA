@@ -29,17 +29,25 @@ public:
         float brightness = 0.f;  // log2 of the exposure
         double jetLorentz = 0.0; // a jet along the hole's axis, moving with this Lorentz factor; 0 = no jet
         double jetIndex = 0.0;   // the jet's spectral index: its light falls as frequency^-jetIndex
+        bool filmLook = false;   // a spinning hole as Interstellar showed Gargantua: spin 0.6, no shifts
     };
 
     // A black hole to draw: a black-hole body, or Sgr A* as seen from the solar system
     struct BlackHoleSight {
         emma::Vector3D center;    // scene coordinates
         double mass = 0.0;        // Msun
-        double spin = 0.0;        // only changes the horizon size for now
-        emma::Vector3D axis;      // the axis its gas turns around (Galactic coordinates)
+        double spin = 0.0;        // above 0, it's ray traced with a spinning hole's light paths
+        emma::Vector3D axis;      // the axis its gas turns around, and it spins round (Galactic coordinates)
         std::string name;         // empty for a hole you added
         std::string kind;
         int body = -1;            // its index among the bodies; -1 for the solar system's Sgr A*
+        // A body on an exact orbit round it, drawn in its ray-traced picture: Miller's planet
+        struct Orbiter {
+            emma::Vector3D center;  // scene coordinates
+            double radius = 0.0;    // its Boyer-Lindquist r, in GM/c^2
+            int body = -1;          // its index among the bodies
+        };
+        std::optional<Orbiter> orbiter;
     };
 
     // A neutron star to ray trace up close, and a second one close enough to share its picture
@@ -67,6 +75,10 @@ public:
         float radius = 0.f;       // pixels
         bool rayTraced = false;
         double eyeDistance = 0.0; // AU
+        bool spinning = false;    // ray traced with a spinning hole's light paths
+        double spinDrawn = 0.0;   // the spin it was drawn with
+        bool filmLook = false;    // as the film showed it
+        bool orbiterDrawn = false; // its orbiter is in the picture, so it isn't drawn as a marker too
         BlackHoleSight hole;
     };
 
@@ -85,8 +97,9 @@ public:
     // nearest body exactly instead, with sheet::clockSlowdownAt)
     double drawGrid(sf::RenderTarget& target, const Camera& camera, const std::vector<sheet::Mass>& masses = {},
                     double sheetDepth = 0.0);
+    // Every body's trail, except the one at index skip, drawn inside a traced hole's picture
     void drawTrails(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
-                    const std::vector<emma::Body>& bodies);
+                    const std::vector<emma::Body>& bodies, int skip = -1);
     // Draws the bodies. Big enough ones show their real surface. Black holes are drawn separately,
     // and so are the bodies at indexes skip and skipAlso, ray-traced neutron stars
     void drawBodies(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
@@ -154,11 +167,25 @@ private:
     static StarFace faceFor(const NeutronStarSight::Star& star, double rsAU, const emma::Vector3D& origin,
                             double turns, const SceneFrame& frame);
 
-    // Ray traces a black hole, or neutron stars when stars isn't null. Only redraws when the
-    // view changes or the stars move or turn. False if ray tracing isn't available
+    // A spinning hole for the shader's traceKerr (personal/gargantua-code.md). Lengths in GM/c^2
+    struct KerrPicture {
+        double shortfall = 1.0;          // 1 - a, for the spin it's drawn with
+        bool shifts = true;              // false: the film's look, without Doppler or gravitational shifts
+        bool hasOrbiter = false;
+        emma::Vector3D orbiterDirection; // from the hole to the orbiter, Galactic, unit length
+        double orbiterRadius = 0.0;      // the Boyer-Lindquist r it's drawn at
+        double orbiterSize = 0.0;        // its drawn radius
+    };
+    // The disk's brightness for the shader, from its inner edge out, worked out again when the spin changes
+    void prepareDiskFlux(double shortfall);
+
+    // Ray traces a black hole, or neutron stars when stars isn't null, round a spinning hole when spinning
+    // isn't null. Only redraws when the view changes or the stars or the orbiter move. False if ray
+    // tracing isn't available
     bool traceBlackHole(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
                         const BlackHoleLook& look, const emma::Vector3D& axis, const emma::Vector3D& eyeRs,
-                        double distanceRs, const StarPicture* stars = nullptr);
+                        double distanceRs, const StarPicture* stars = nullptr,
+                        const KerrPicture* spinning = nullptr);
     bool prepareRayTracing();
     // Loads the far sky image, the near stars and the sky shader, once. False if the sky can't be
     // drawn. The ray tracer needs a map even then, so it gets a black one
@@ -229,7 +256,9 @@ private:
     double nearestPc = 1.0;              // the nearest star painted, last time
     sf::Clock sinceBake;
     sf::RenderTexture traced;            // the last ray-traced picture
-    std::array<double, 23> traceKey{};   // the view it was drawn for
+    std::array<double, 25> traceKey{};   // the view it was drawn for
+    std::array<float, 64> diskFluxTable{};  // the shader's uFlux
+    double diskFluxShortfall = -1.0;     // the spin it was worked out for
     std::array<double, 24> motionKey{};  // where the neutron stars in it were, and how far they'd turned
     bool tracedOnce = false;
     float tracedScale = 0.f;             // its resolution, as a fraction of full size

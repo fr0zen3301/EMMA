@@ -39,9 +39,10 @@ struct UiState {
     bool holeDoppler = true;
     float holeBrightness = 0.f;   // log2 of the exposure
     bool jet = true;              // draw 3C 273's jet, in the quasar scene
+    int gargantuaLook = 0;        // 0 = Thorne's spin, with Doppler and gravity's shifts; 1 = the film's look
     float skyBrightness = 1.f;    // the background sky: 1 = as converted, 0 = off
-    bool skyNames = false;        // names of galaxies, nebulae and bright stars on the sky
-    bool sunSkyEverywhere = false;  // the sky as seen from the Sun, wherever the camera is
+    bool skyNames = true;         // names of galaxies, nebulae and bright stars on the sky. Always on
+    bool sunSkyEverywhere = true; // the sky as seen from the Sun, wherever the camera is. Always on
     bool neutronBendLight = true; // a neutron star's light bends round it
     bool neutronSpin = true;      // the drawn neutron star turns
     bool neutronDoppler = true;   // a moving neutron star looks brighter coming toward you
@@ -88,12 +89,16 @@ void drawSidebar(UiState& state, emma::Clock& clock, const Stats& stats, emma::P
                  const char* holeName, float width, float height);
 void drawStatusBar(const emma::Simulation& sim, const Camera& camera, const SceneFrame& frame, sf::Vector2f mouse,
                    const emma::Clock& clock, float y, float width, float height);
-void drawLabels(const Camera& camera, const SceneFrame& frame, const std::vector<emma::Body>& bodies);
+// Labels for the named bodies, except the one at index skip, drawn inside a traced hole's picture
+void drawLabels(const Camera& camera, const SceneFrame& frame, const std::vector<emma::Body>& bodies,
+                int skip = -1);
 // Names of galaxies, nebulae and bright stars on the background sky, fainter than bodies' labels
 void drawSkyLabels(const Camera& camera, const SceneFrame& frame);
-void drawBodyTooltip(const emma::Simulation& sim, const Camera& camera, const SceneFrame& frame, sf::Vector2f mouse);
-// The body under a pixel, or -1. Black holes are found separately
-int bodyAt(const std::vector<emma::Body>& bodies, const Camera& camera, const SceneFrame& frame, sf::Vector2f at);
+void drawBodyTooltip(const emma::Simulation& sim, const Camera& camera, const SceneFrame& frame, sf::Vector2f mouse,
+                     int skip = -1);
+// The body under a pixel, or -1. Black holes are found separately, and so is the body at index skip
+int bodyAt(const std::vector<emma::Body>& bodies, const Camera& camera, const SceneFrame& frame, sf::Vector2f at,
+           int skip = -1);
 // A small grey label next to a point
 void drawTag(const Camera& camera, const emma::Vector3D& at, const char* text);
 // Is the mouse over where a black hole was drawn?

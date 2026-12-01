@@ -160,7 +160,7 @@ Decision: a body under the cursor takes over.
 - Double-clicking a body follows it: two clicks within 0.4 s and 8 px of each other.
 - A single click on a body doesn't place a new body on top of it, and the preview doesn't show while the cursor is over one. Dragging from a body still launches a new one.
 - The view glides to a body you start following, over 0.4 s, easing in and out. The body keeps moving during the glide, so the glide aims at where it is in each frame.
-- While following a body, the eye stays at least 1.15 of its radii from its center, so zooming in stops just outside the surface. For a black hole it stops at 3 Schwarzschild radii.
+- While following a body, the eye stays at least 2.7 of its radii from its center. There the whole body spans the view from top to bottom, with a little space round it: at 1/sin(22.5°) = 2.61 radii its edge touches the top and bottom of the 45° view. Any closer and it would overfill the view like a wall, and a wall looks the same whatever its size, so seeing the whole body is what makes a big one look big. A black hole has no surface, so the same rule goes by its shadow. Seen from D Schwarzschild radii away, the shadow's angular radius has a sine of 2.598 √(1 − 1/D) / D, which reaches 22.5° at D = 6.22. The eye stays at least 6.5 Schwarzschild radii from a hole. Closer in, the shadow fills the view and it looks like falling in.
 
 A body counts as under the cursor within its drawn radius, at least 6 px. Black holes are picked by their marker or shadow, at least 8 px.
 
@@ -189,7 +189,7 @@ Decision: the spacing is about a fifth of the viewing distance, rounded up to a 
 3. Tilt the view and click to place a body. It appears on the grid, and dragging sets its direction along the grid, whatever the angle.
 4. Turn the view nearly edge-on and try to click near the horizon. Nothing is placed, because the pick refuses points that far away.
 5. Shift+right-drag in a tilted view and watch the grid stay stuck under the cursor.
-6. Zoomed out on the solar system, put the cursor on Jupiter and scroll in. The view glides to Jupiter, follows it, and stops just outside its cloud tops.
+6. Zoomed out on the solar system, put the cursor on Jupiter and scroll in. The view glides to Jupiter, follows it, and stops with the whole planet filling the view.
 
 ## Glossary
 

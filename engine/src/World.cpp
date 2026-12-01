@@ -34,6 +34,19 @@ void World::recordTrails() {
     }
 }
 
+void World::placePinned() {
+    for (Body& b : bodies) {
+        if (!b.pinned) continue;
+        const PinnedOrbit& o = *b.pinned;
+        const double angle = o.phase + o.rate * time;
+        const double c = std::cos(angle), s = std::sin(angle);
+        b.position = o.center + (o.x * c + o.y * s) * o.radius;
+        b.velocity = (o.y * c - o.x * s) * (o.radius * o.rate);
+        b.previousPosition = b.position;
+        b.acceleration = Vector3D();
+    }
+}
+
 double World::kineticEnergy() const {
     double kinetic = 0.0;
     for (const Body& b : bodies) kinetic += 0.5 * b.mass * b.velocity.lengthSquared();

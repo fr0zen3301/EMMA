@@ -1,6 +1,7 @@
 #include "emma/Presets.hpp"
 #include "emma/Galaxy.hpp"
 #include "emma/Gravity.hpp"
+#include "emma/Kerr.hpp"
 #include "emma/Quasar.hpp"
 #include <algorithm>
 #include <cmath>
@@ -277,8 +278,9 @@ Scenario neutronStarMerger(double relativity) {
 // 3C 273, the first quasar found: its black hole, and the gas clouds of its broad-line region as
 // GRAVITY modeled them in 2018 (docs/quasars.md). The hole's axis is the jet's, tipped 12 degrees
 // from our line of sight toward the jet's position angle on the sky. The clouds are on circular
-// orbits, the model GRAVITY fitted, and weigh nothing next to the hole
-Scenario quasar3C273() {
+// orbits, the model GRAVITY fitted, and weigh nothing next to the hole. relativity is Gravity's factor:
+// its extra pull needs a little more speed for an orbit to stay circular, as for the merger's pair
+Scenario quasar3C273(double relativity) {
     Scenario s;
     s.step = 10.0;  // days: the innermost clouds take about 29 years to go round
     s.hasCalendar = false;
@@ -311,7 +313,6 @@ Scenario quasar3C273() {
     std::mt19937 random(273);
     auto fraction = [&random] { return (static_cast<double>(random()) + 0.5) / 4294967296.0; };
     const double halfOpening = quasar::BLR_HALF_OPENING_DEG * units::DEG;
-    const double mu = units::G * quasar::MASS;
     for (std::size_t k = 0; k < QUASAR_CLOUDS; ++k) {
         const double quantile = (static_cast<double>(k) + 0.5) / static_cast<double>(QUASAR_CLOUDS);
         const double spread = std::min(-std::log(1.0 - quantile), 4.0);
@@ -326,10 +327,50 @@ Scenario quasar3C273() {
         const Vector3D u = leanDir * std::cos(tilt) - axis * std::sin(tilt);
         const Vector3D w = n.cross(u);
         const Vector3D position = (u * std::cos(phase) + w * std::sin(phase)) * r;
-        const Vector3D velocity = (u * -std::sin(phase) + w * std::cos(phase)) * std::sqrt(mu / r);
+        const Vector3D velocity =
+            (u * -std::sin(phase) + w * std::cos(phase)) * circularSpeed(quasar::MASS, r, relativity);
         // Glowing hydrogen's color. GRAVITY saw these clouds in Paschen-alpha, in the infrared
         s.bodies.emplace_back("", "Broad-line region gas cloud", 0.0, 0.0, Rgb{255, 118, 150}, position, velocity);
     }
+    return s;
+}
+
+// Gargantua and Miller's planet, from Kip Thorne's The Science of Interstellar (docs/gargantua.md).
+// Gargantua spins round the z axis. Miller's planet is on the circular orbit in its equator whose clock
+// runs 61,362 times slow, worked out from the time rather than stepped: at 1.00004 GM/c^2 Newton's
+// gravity fails completely
+constexpr double GARGANTUA_VIEW_TILT = 10.0;  // degrees above the disk the camera starts out looking from
+
+Scenario gargantua() {
+    const double unitAU = kerr::lengthAU(kerr::MASS);     // GM/c^2: 0.987 AU
+    const double unitDays = kerr::timeDays(kerr::MASS);   // GM/c^3: 492.5 s
+    Scenario s;
+    s.step = 30.0 / units::SECONDS_PER_DAY;  // 30 s: Miller's planet goes round in 1.7 hours
+    s.hasCalendar = false;
+    s.viewRadius = 12.0 * unitAU;
+    s.timeScale = 600.0 / units::SECONDS_PER_DAY;  // 10 minutes a second: Miller's planet goes round in 10 s
+    const double tilt = GARGANTUA_VIEW_TILT * units::DEG;
+    s.lookDirection = Vector3D(0.0, std::cos(tilt), -std::sin(tilt));
+
+    // The sidebar stops spin at 0.998, so Gargantua's is set here, with the horizon it gives:
+    // 1.00000014 GM/c^2, where a hole that didn't spin would have 2
+    Body hole = Body::blackHole(kerr::NAME, "Supermassive black hole, spinning almost as fast as possible", kerr::MASS,
+                                0.0, Vector3D(0.0, 0.0, 1.0), Vector3D(), Vector3D());
+    hole.spin = 1.0 - kerr::SPIN_SHORTFALL;
+    hole.radius = kerr::horizon(kerr::SPIN_SHORTFALL) * unitAU;
+    s.bodies.push_back(hole);
+
+    // Miller's planet. Its mass and size aren't given, so it weighs nothing and is drawn as a marker
+    const double r = kerr::radiusForClockRate(1.0 / kerr::MILLER_SLOWDOWN, kerr::SPIN_SHORTFALL);
+    Body miller(kerr::MILLER, "Ocean planet from Interstellar", 0.0, 0.0, Rgb{110, 160, 200}, Vector3D(), Vector3D());
+    PinnedOrbit orbit;
+    orbit.x = Vector3D(1.0, 0.0, 0.0);
+    orbit.y = Vector3D(0.0, 1.0, 0.0);  // round the same way as Gargantua spins
+    orbit.radius = r * unitAU;
+    orbit.rate = kerr::orbitAngularSpeed(r, kerr::SPIN_SHORTFALL) / unitDays;
+    orbit.clockRate = kerr::orbitClockRate(r, kerr::SPIN_SHORTFALL);
+    miller.pinned = orbit;
+    s.bodies.push_back(miller);
     return s;
 }
 
@@ -364,7 +405,8 @@ Scenario makeScenario(Preset preset, const SolarSnapshot* snapshot, double relat
     case Preset::AlphaCentauri: return alphaCentauri();
     case Preset::GalacticCenter: return sgrAStars();
     case Preset::NeutronStarMerger: return neutronStarMerger(relativity);
-    case Preset::Quasar: return quasar3C273();
+    case Preset::Quasar: return quasar3C273(relativity);
+    case Preset::Gargantua: return gargantua();
     case Preset::Empty: return emptySpace();
     }
     return emptySpace();

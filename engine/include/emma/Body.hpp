@@ -2,6 +2,7 @@
 #include "emma/Vector3D.hpp"
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <string>
 
 namespace emma {
@@ -22,6 +23,18 @@ enum class BodyType { Ordinary, BlackHole, NeutronStar };
 struct TrailPoint {
     Vector3D position;
     double time;  // days since time 0
+};
+
+// An exact circular orbit, for a body too close to a spinning black hole for Newton's gravity:
+// Miller's planet. Its place is worked out from the time instead of stepped, it pulls on nothing,
+// and collisions leave it alone (docs/gargantua.md)
+struct PinnedOrbit {
+    Vector3D center;     // what it goes round, which stays put
+    Vector3D x, y;       // two directions at right angles in the orbit's plane: it goes from x toward y
+    double radius = 0.0; // AU
+    double rate = 0.0;   // radians per day, as a far-away clock measures them
+    double phase = 0.0;  // radians, where it is at time 0
+    double clockRate = 1.0;  // how fast a clock on it runs, against a far-away one
 };
 
 class Body {
@@ -62,6 +75,8 @@ public:
 
     std::deque<TrailPoint> trail;
     Vector3D trailHeading;
+
+    std::optional<PinnedOrbit> pinned;  // set for a body on an exact orbit, like Miller's planet
     
     bool isNamed() const { return !name.empty(); }
     bool isBlackHole() const { return type == BodyType::BlackHole; }

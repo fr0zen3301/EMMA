@@ -97,6 +97,10 @@ bool resolveCollisions(std::vector<Body>& bodies, std::vector<MergeFlash>& flash
         for (std::size_t t = s + 1; t < n && spans[t].lo <= spans[s].hi; ++t) {
             const std::size_t i = spans[s].index, j = spans[t].index;
             if (!bodies[i].alive || !bodies[j].alive) continue;
+            // A body on an exact orbit isn't moved by gravity, so it can't run into anything. Miller's
+            // planet is so close to Gargantua's horizon that drawn in flat space the two would
+            // touch, though they don't: see docs/gargantua.md
+            if (bodies[i].pinned || bodies[j].pinned) continue;
             if (sweptContact(bodies[i], bodies[j])) {
                 mergePair(bodies, i, j, flashes);
                 merged = true;

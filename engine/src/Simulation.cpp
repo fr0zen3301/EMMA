@@ -28,6 +28,7 @@ void Simulation::load(Preset preset, const SolarSnapshot* snapshot) {
     flashes.clear();
 
     world.moveToBarycenter();
+    world.placePinned();  // bodies on exact orbits, like Miller's planet, start where they belong
     integrator->bodiesChanged();
     checkIntegrator();
     ++world.changes;
@@ -93,6 +94,7 @@ void Simulation::limitStep(double maxDays) {
 
 void Simulation::step() {
     lastSubsteps = integrator->step(world, gravity, dt, [this] {
+        world.placePinned();  // after every piece: the integrator moved them by Newton's gravity
         countWaves();  // before collisions, so the last piece before a merge counts in full
         if (resolveCollisions(world.bodies, flashes)) {
             integrator->forgetHistory();  // bodies were removed, so stored data no longer lines up
