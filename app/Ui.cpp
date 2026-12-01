@@ -331,7 +331,10 @@ void viewTab(UiState& st, const Stats& stats, Preset preset, const std::vector<B
     tip("Names next to bodies");
     ImGui::SameLine();
     toggleChip("Grid", st.showGrid, third);
-    tip("The plane new bodies are placed on");
+    tip(preset == Preset::SolarSystem && st.galaxyView
+            ? "The Galactic plane. New bodies go on the planets' plane, 60 degrees to it, through the middle of "
+              "the view"
+            : "The plane new bodies are placed on");
 
     if (ImGui::Checkbox("Bend the grid", &st.bendGrid) && st.bendGrid) st.showGrid = true;
     tip("The grid dips where clocks run slower");

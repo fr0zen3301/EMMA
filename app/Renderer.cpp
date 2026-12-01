@@ -1060,3 +1060,47 @@ void Renderer::drawFlatBlackHole(sf::RenderTarget& target, sf::Vector2f at, floa
          [](double g) { return holeColor(g + 0.35); });
     drawDisc(target, at, radius, sf::Color::Black);
 }
+
+void Renderer::drawPlane(sf::RenderTarget& target, const Camera& camera, const Vector3D& a, const Vector3D& b,
+                         sf::Color color) const {
+    constexpr int HALF = 8;             // lines on each side of the middle one
+    constexpr double EXTENT = 1.5;      // how far the lines reach from the middle, in viewing distances
+    const double extent = EXTENT * camera.distance;
+
+    // Camera coordinates of a point given relative to the target. Like Camera::toCamera, but without
+    // adding the target first: in the galaxy view it can be a million AU out, and adding it and taking
+    // it off again would cost digits when zoomed in close
+    const Vector3D eye = camera.eyeOffset();
+    auto toCamera = [&](const Vector3D& offset) {
+        const Vector3D d = offset - eye;
+        return Vector3D(d.dot(camera.rightAxis()), d.dot(camera.upAxis()), d.dot(camera.forwardAxis()));
+    };
+
+    sf::VertexArray lines(sf::PrimitiveType::Lines);
+    // One piece of a line, its alpha going from alphaFrom to alphaTo, cut where it goes behind the eye
+    auto piece = [&](const Vector3D& from, const Vector3D& to, double alphaFrom, double alphaTo) {
+        const Vector3D start = toCamera(from), end = toCamera(to);
+        Vector3D p = start, q = end;
+        if (!camera.clip(p, q)) return;
+        const double span = (end - start).magnitude();
+        auto alphaAt = [&](const Vector3D& c) {
+            const double k = span > 0.0 ? (c - start).magnitude() / span : 0.0;
+            return static_cast<std::uint8_t>(std::lround(alphaFrom + (alphaTo - alphaFrom) * k));
+        };
+        lines.append(sf::Vertex{camera.project(p), sf::Color(color.r, color.g, color.b, alphaAt(p))});
+        lines.append(sf::Vertex{camera.project(q), sf::Color(color.r, color.g, color.b, alphaAt(q))});
+    };
+
+    // Each line is brightest where it crosses the middle line across it, and fades to nothing at
+    // its ends, so the plane fades out all round
+    for (int i = -HALF; i <= HALF; ++i) {
+        const double u = extent * i / HALF;
+        const double peak = color.a * (1.0 - std::abs(static_cast<double>(i)) / HALF);
+        if (peak < 1.0) continue;
+        piece(a * u - b * extent, a * u, 0.0, peak);
+        piece(a * u, a * u + b * extent, peak, 0.0);
+        piece(b * u - a * extent, b * u, 0.0, peak);
+        piece(b * u, b * u + a * extent, peak, 0.0);
+    }
+    target.draw(lines);
+}

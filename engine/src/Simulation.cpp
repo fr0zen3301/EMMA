@@ -194,12 +194,13 @@ Vector3D Simulation::circularVelocity(const Vector3D& p) const {
     return host.velocity + direction.normalized() * speed;
 }
 
-std::vector<Vector3D> Simulation::predictPath(const Vector3D& p, const Vector3D& v) const {
+std::vector<TrailPoint> Simulation::predictPath(const Vector3D& p, const Vector3D& v) const {
     constexpr int STEPS = 1500;           // steps along the path when nothing is close
     constexpr int MAX_ITERATIONS = 8000;  // most steps, when close passes make them short
     constexpr std::size_t MAX_ATTRACTORS = 16;
     const std::vector<Body>& bodies = world.bodies;
-    if (bodies.empty()) return {p, p + v * units::DAYS_PER_YEAR};
+    if (bodies.empty())
+        return {TrailPoint{p, world.time}, TrailPoint{p + v * units::DAYS_PER_YEAR, world.time + units::DAYS_PER_YEAR}};
 
     // Move the heaviest bodies along with the new one, so the planets move during the preview
     std::vector<std::size_t> order(bodies.size());
@@ -262,9 +263,10 @@ std::vector<Vector3D> Simulation::predictPath(const Vector3D& p, const Vector3D&
         }
     };
 
-    std::vector<Vector3D> path;
+    // Each point keeps its time, days since time 0 like a trail's: world.time + elapsed
+    std::vector<TrailPoint> path;
     path.reserve(STEPS / 2 + 2);
-    path.push_back(tp);
+    path.push_back(TrailPoint{tp, world.time});
     computeAcc();
     double elapsed = 0.0, nextSample = 2.0 * hBase;
     for (int n = 0; n < MAX_ITERATIONS && elapsed < horizon; ++n) {
@@ -293,7 +295,7 @@ std::vector<Vector3D> Simulation::predictPath(const Vector3D& p, const Vector3D&
             hit = (pos[i] - tp).lengthSquared() <= radius[i] * radius[i];
         const bool closePass = h < 0.25 * hBase && n % 4 == 0;  // more points during a close pass
         if (hit || closePass || elapsed >= nextSample) {
-            path.push_back(tp);
+            path.push_back(TrailPoint{tp, world.time + elapsed});
             nextSample = elapsed + 2.0 * hBase;
         }
         if (hit) break;

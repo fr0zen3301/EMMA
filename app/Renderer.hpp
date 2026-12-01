@@ -96,6 +96,11 @@ public:
                  const emma::Vector3D& to, sf::Color color);
     void drawPath(sf::RenderTarget& target, const Camera& camera, const std::vector<emma::Vector3D>& path,
                   emma::Rgb color);
+    // A flat grid through the point the camera looks at, spanned by the unit directions a and b and
+    // fading toward its edges. It stays the same size on screen as you zoom. The galaxy view draws
+    // the ecliptic with it while you place a body, since clicks land there and not on the grid
+    void drawPlane(sf::RenderTarget& target, const Camera& camera, const emma::Vector3D& a, const emma::Vector3D& b,
+                   sf::Color color) const;
     void drawGhost(sf::RenderTarget& target, sf::Vector2f at, float radius, emma::Rgb color) const;
     void drawArrow(sf::RenderTarget& target, sf::Vector2f from, sf::Vector2f to, sf::Color color) const;
 

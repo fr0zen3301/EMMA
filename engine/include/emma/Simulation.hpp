@@ -59,8 +59,9 @@ public:
     int dominantBody(const Vector3D& p, int exclude = -1) const;
     // Velocity for a circular orbit around the body that rules at p
     Vector3D circularVelocity(const Vector3D& p) const;
-    // The path a new body starting at p with velocity v would follow
-    std::vector<Vector3D> predictPath(const Vector3D& p, const Vector3D& v) const;
+    // The path a new body starting at p with velocity v would follow, each point with its time in
+    // days since time 0, like a trail's, so the galaxy view can draw it where the Sun had carried it
+    std::vector<TrailPoint> predictPath(const Vector3D& p, const Vector3D& v) const;
 
     double totalEnergy() const;      // Msun AU^2 / day^2
     // The energy gravitational waves have carried away since the preset was loaded, Msun AU^2 / day^2.

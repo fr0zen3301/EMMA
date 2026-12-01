@@ -39,6 +39,7 @@ constexpr double MAX_LAUNCH_KMS = 200.0;
 constexpr float CLICK_SLOP = 4.f;           // px the mouse can move and still count as a click
 constexpr double ORBIT_RATE = 0.005;        // radians the view turns per px of right-drag
 const sf::Color ARROW_COLOR(217, 207, 255);
+const sf::Color ECLIPTIC_COLOR(217, 207, 255, 70);  // the plane clicks land on in the galaxy view, at its brightest
 constexpr double HOLE_VIEW_DISTANCE = 28.0;  // Rs: how far "Go to" puts the camera from a hole
 constexpr double HOLE_MIN_DISTANCE = 3.0;    // Rs: the closest the camera gets to a hole
 constexpr double HOLE_VIEW_TILT = 7.0;       // degrees above the disk that "Go to" looks from
@@ -59,7 +60,15 @@ int main(int argc, char** argv) {
     sf::RenderWindow window(sf::VideoMode({1440u, 900u}), "EMMA (Engine for Multi-body Mechanics and Astrophysics)",
                             sf::Style::Default, sf::State::Windowed, settings);
     window.setFramerateLimit(60);
+#ifdef __APPLE__
+    // Started from Terminal, macOS can leave the window behind Terminal without focus
+    window.requestFocus();
+#endif
     if (!ImGui::SFML::Init(window)) return -1;
+    // ImGui-SFML ignores the mouse and keyboard while it thinks the window is out of focus, and it
+    // checks only here, at Init. On macOS the window often gets focus a moment later without
+    // ImGui-SFML hearing of it, so the sidebar ignored clicks until the app was restarted
+    bool imguiHasFocus = window.hasFocus();
     ImGui::GetIO().IniFilename = nullptr;  // don't save the window layout
 
     const std::filesystem::path exeDir =
@@ -168,15 +177,30 @@ int main(int argc, char** argv) {
     auto inViewport = [&](sf::Vector2f p) {
         return camera.viewport.contains(p) && !ImGui::GetIO().WantCaptureMouse;
     };
+    // Where a click lands, in the simulation's coordinates. Normally that's the grid. In the galaxy
+    // view the grid is the Galactic plane, so clicks land on the ecliptic through the point the
+    // camera looks at instead, and new bodies orbit in the planets' plane
+    auto pickSimulation = [&](sf::Vector2f p) -> std::optional<Vector3D> {
+        if (!frame.galactic) return camera.pick(p);
+        const std::optional<Vector3D> q = camera.pick(p, camera.target, frame.direction(Vector3D(0.0, 0.0, 1.0)));
+        if (!q) return std::nullopt;
+        return frame.unplace(*q);
+    };
     // Turns a mouse drag into a launch speed and direction
     auto dragLaunch = [&](sf::Vector2f to, double& speedKms, double& angle) {
         const sf::Vector2f d = to - pressAt;
         speedKms = std::min(MAX_LAUNCH_KMS, std::hypot(static_cast<double>(d.x), static_cast<double>(d.y)) * KMS_PER_PIXEL);
-        const std::optional<Vector3D> from = camera.pick(pressAt), toward = camera.pick(to);
-        if (from && toward && (toward->x != from->x || toward->y != from->y))
+        const std::optional<Vector3D> from = pickSimulation(pressAt), toward = pickSimulation(to);
+        if (from && toward && (toward->x != from->x || toward->y != from->y)) {
             angle = std::atan2(toward->y - from->y, toward->x - from->x);
-        else
+        } else if (frame.galactic) {
+            // The drag's direction on screen, turned back into the simulation's frame
+            const Vector3D along = frame.undirection(camera.rightAxis() * static_cast<double>(d.x) -
+                                                     camera.upAxis() * static_cast<double>(d.y));
+            angle = std::atan2(along.y, along.x);
+        } else {
             angle = std::atan2(-static_cast<double>(d.y), static_cast<double>(d.x)) + camera.yaw();  // screen y points down
+        }
     };
     // The new body's velocity. It's relative to whatever it's near, so a launch near Earth
     // moves along with Earth
@@ -238,9 +262,17 @@ int main(int argc, char** argv) {
     };
 
     while (window.isOpen()) {
+        // Tell ImGui-SFML when the window has focus and it hasn't heard
+        if (!imguiHasFocus && window.hasFocus()) {
+            ImGui::SFML::ProcessEvent(window, sf::Event::FocusGained{});
+            imguiHasFocus = true;
+        }
+
         // ------------------------------------------------------------------ events
         while (const std::optional<sf::Event> event = window.pollEvent()) {
             ImGui::SFML::ProcessEvent(window, *event);
+            if (event->is<sf::Event::FocusGained>()) imguiHasFocus = true;
+            if (event->is<sf::Event::FocusLost>()) imguiHasFocus = false;
 
             if (event->is<sf::Event::Closed>()) {
                 window.close();
@@ -285,8 +317,8 @@ int main(int argc, char** argv) {
                             lastClickAt = at;
                             sinceClick.restart();
                         }
-                    } else if (pressing && !frame.galactic) {
-                        if (const std::optional<Vector3D> at = camera.pick(pressAt)) {
+                    } else if (pressing) {
+                        if (const std::optional<Vector3D> at = pickSimulation(pressAt)) {
                             double speed = state.speedKms, angle = state.angle;
                             if (dragging) dragLaunch(sf::Vector2f(release->position), speed, angle);
                             const Vector3D velocity = launchVelocity(*at, speed, angle);
@@ -538,6 +570,34 @@ int main(int argc, char** argv) {
         }
         if (state.follow.empty()) glideFrom.reset();
 
+        // Keep the eye out of every body, as close as following allows. Before, only a followed body
+        // kept the camera out: zooming toward the cursor, or while still gliding, went straight in.
+        // Zooming into a body stops at its surface and follows it, so it comes to the middle of the view
+        {
+            const bool zoomingIn = zoomVelocity > 0.01f;
+            bool bumped = false;
+            std::string bumpedInto;
+            for (const Body& b : sim.getBodies()) {
+                const double reach = b.isBlackHole()
+                                         ? HOLE_MIN_DISTANCE * blackhole::schwarzschildRadiusAU(b.mass)
+                                         : FOLLOW_MIN_RADII * b.radius;
+                if (camera.keepOutside(frame.place(b.position), reach)) {
+                    bumped = true;
+                    if (b.isNamed()) bumpedInto = b.name;
+                }
+            }
+            if (sim.preset() == Preset::SolarSystem &&
+                camera.keepOutside(frame.galacticCenter(),
+                            HOLE_MIN_DISTANCE * blackhole::schwarzschildRadiusAU(galaxy::SGR_A_MASS))) {
+                bumped = true;
+                bumpedInto = ui::SGR_A;
+            }
+            if (bumped) {
+                zoomVelocity = std::min(zoomVelocity, 0.f);  // stop zooming in; zooming out still works
+                if (zoomingIn && state.follow.empty()) startFollowing(bumpedInto);
+            }
+        }
+
         // Check energy and momentum a few times a second
         energyTimer += frameDt;
         if (energyTimer >= ENERGY_REFRESH) {
@@ -714,26 +774,39 @@ int main(int argc, char** argv) {
         const sf::Vector2f anchor = pressing ? pressAt : mouse;
         // No preview over a body, since clicking there selects it
         const bool onBody = pressing ? pressOnBody && !dragging : hovering && !nameUnder(mouse).empty();
-        const std::optional<Vector3D> at =
-            (pressing || hovering) && !onBody && !frame.galactic ? camera.pick(anchor) : std::nullopt;
+        // In the galaxy view clicks land on the ecliptic, not on the grid, so show it while placing
+        if (frame.galactic && (pressing || hovering) && !onBody)
+            renderer.drawPlane(window, camera, frame.direction(Vector3D(1.0, 0.0, 0.0)),
+                               frame.direction(Vector3D(0.0, 1.0, 0.0)), ECLIPTIC_COLOR);
+        const std::optional<Vector3D> at = (pressing || hovering) && !onBody ? pickSimulation(anchor) : std::nullopt;
         if (at) {
             double speed = state.speedKms, angle = state.angle;
             if (dragging) dragLaunch(mouse, speed, angle);
             const Vector3D velocity = launchVelocity(*at, speed, angle);
             const Body ghost = ui::spawnBody(state, *at, velocity);
+            const Vector3D shown = frame.place(*at);  // where the picture has it
 
-            if (state.showPath) renderer.drawPath(window, camera, sim.predictPath(*at, velocity), ghost.color);
+            if (state.showPath) {
+                // Each point is drawn where the picture has it at its own time. In the galaxy view that's
+                // where the Sun has carried it by then, so the path runs ahead of the Sun like a
+                // trail runs behind it
+                const std::vector<TrailPoint> path = sim.predictPath(*at, velocity);
+                std::vector<Vector3D> shownPath;
+                shownPath.reserve(path.size());
+                for (const TrailPoint& point : path) shownPath.push_back(frame.place(point.position, point.time));
+                renderer.drawPath(window, camera, shownPath, ghost.color);
+            }
             renderer.drawGhost(window, anchor,
-                               Renderer::screenRadius(ghost.mass, ghost.radius, camera.pxPerAUAt(*at)), ghost.color);
+                               Renderer::screenRadius(ghost.mass, ghost.radius, camera.pxPerAUAt(shown)), ghost.color);
 
             // The velocity arrow: its length shows the speed
             const int host = sim.dominantBody(*at);
             const Vector3D relative =
                 velocity - (host >= 0 ? sim.getBodies()[static_cast<std::size_t>(host)].velocity : Vector3D());
             const double kms = relative.magnitude() / units::KMS_TO_AU_PER_DAY;
-            const std::optional<sf::Vector2f> from = camera.toScreen(*at);
+            const std::optional<sf::Vector2f> from = camera.toScreen(shown);
             const std::optional<sf::Vector2f> ahead =
-                camera.toScreen(*at + relative.normalized() * (1e-3 * camera.distance));
+                camera.toScreen(shown + frame.direction(relative.normalized()) * (1e-3 * camera.distance));
             if (kms > 0.05 && from && ahead) {
                 const sf::Vector2f d = *ahead - *from;
                 const float len = std::hypot(d.x, d.y);

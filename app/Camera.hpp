@@ -96,6 +96,36 @@ public:
     // The point on the grid under a pixel
     std::optional<emma::Vector3D> pick(sf::Vector2f s) const { return pick(s, target.z); }
 
+    // The point under a pixel on any flat plane: the one through point, square to normal. The
+    // galaxy view uses it for the ecliptic, which is tilted in its picture
+    std::optional<emma::Vector3D> pick(sf::Vector2f s, const emma::Vector3D& point,
+                                       const emma::Vector3D& normal) const {
+        const sf::Vector2f m = middle();
+        const double f = focal();
+        const emma::Vector3D ray = forward + right * ((s.x - m.x) / f) - up * ((s.y - m.y) / f);
+        const emma::Vector3D eye = forward * -distance;  // relative to the target
+        const double across = normal.dot(ray);
+        if (across == 0.0) return std::nullopt;  // the ray runs along the plane
+        const double t = normal.dot((point - target) - eye) / across;
+        if (t <= 0.0 || t > MAX_PICK * distance) return std::nullopt;
+        return target + (eye + ray * t);
+    }
+
+    // Keeps the eye out of a ball of radius reach around center. The eye sits distance behind the
+    // target along forward, so it's inside the ball for distances between two roots; this moves it
+    // back to the far one, just outside on the side it came from. Only the distance changes, so the
+    // view keeps looking where it was. True if it moved
+    bool keepOutside(const emma::Vector3D& center, double reach) {
+        const emma::Vector3D w = target - center;
+        const double along = forward.dot(w);
+        const double inside = along * along - w.lengthSquared() + reach * reach;
+        if (inside <= 0.0) return false;  // the line of sight misses the ball
+        const double root = std::sqrt(inside);
+        if (distance <= along - root || distance >= along + root) return false;
+        distance = along + root;
+        return true;
+    }
+
     void zoom(double factor) { distance = std::clamp(distance / factor, MIN_DISTANCE, MAX_DISTANCE); }
 
     // Zooms toward the point under the cursor

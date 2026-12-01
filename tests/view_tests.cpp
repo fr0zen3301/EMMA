@@ -426,6 +426,133 @@ void testSheetCenterClock() {
     CHECK(!sheet::insideBody(hole, Vector3D(0.5 * rs, 0.0)), "inside a horizon was taken for inside a body");
 }
 
+void testCameraKeepOut() {
+    // Where the eye is: distance behind the target, along forward
+    auto eyeOf = [](const Camera& c) { return c.target + c.eyeOffset(); };
+
+    // A ball on the line of sight, 1 AU in front of the target, 0.5 AU in radius. From 3 AU away
+    // the eye is outside it, so nothing moves
+    Camera camera = makeCamera(37.0, 60.0);
+    const Vector3D target = camera.target;
+    const Vector3D center = target - camera.forwardAxis() * 1.0;
+    CHECK(!camera.keepOutside(center, 0.5) && camera.distance == 3.0, "an eye outside the ball was moved");
+
+    // Zoomed in to 1.2 AU, the eye is 0.2 AU from the ball's center, inside it. It goes back to
+    // 1.5 AU, on the ball's surface on the side it came from, still looking at the same target
+    camera.distance = 1.2;
+    CHECK(camera.keepOutside(center, 0.5), "an eye inside the ball wasn't moved");
+    CHECK(std::abs(camera.distance - 1.5) < 1e-12, "the eye went back to %.15f AU, expected 1.5", camera.distance);
+    CHECK(std::abs((eyeOf(camera) - center).magnitude() - 0.5) < 1e-12, "the eye ended %.15f AU from the center",
+          (eyeOf(camera) - center).magnitude());
+    CHECK(same(camera.target, target), "keeping out moved the target");
+    CHECK(!camera.keepOutside(center, 0.5), "on the surface the eye was moved again");
+
+    // A ball 1 AU off the line of sight is missed, however close the eye is
+    camera.distance = 1.2;
+    CHECK(!camera.keepOutside(center + camera.rightAxis() * 1.0, 0.5) && camera.distance == 1.2,
+          "a ball beside the line of sight moved the eye");
+
+    // Following a body puts its center at the target. Zoomed in past its reach, the eye goes back to it
+    camera.distance = 0.1;
+    CHECK(camera.keepOutside(target, 0.4), "an eye inside the followed body wasn't moved");
+    CHECK(std::abs(camera.distance - 0.4) < 1e-12, "the eye went back to %.15f AU, expected 0.4", camera.distance);
+
+    // Earth in the galaxy view after 10,000 years, 520,000 AU out: 1.15 of its radius still lands
+    // right, though the radius is 10^-10 of the coordinates
+    const double earthReach = 1.15 * 6371.0 / units::KM_PER_AU;
+    Camera far = makeCamera(-120.0, 25.0);
+    far.target = Vector3D(3.1e5, -4.2e5, 1.0e3);
+    far.distance = 0.3 * earthReach;
+    CHECK(far.keepOutside(far.target, earthReach), "an eye inside Earth, far out, wasn't moved");
+    const double ended = (eyeOf(far) - far.target).magnitude();
+    std::printf("  far out, the eye ended %.3e of Earth's reach off its surface\n", relative(ended, earthReach));
+    CHECK(relative(ended, earthReach) < 1e-4, "far out, the eye ended %.6e AU from Earth's center, expected %.6e",
+          ended, earthReach);
+}
+
+void testGalaxyClick() {
+    // In the galaxy view a click lands on the ecliptic, tilted in the picture, and is turned back
+    // into the simulation's coordinates for the new body
+    SceneFrame frame;
+    frame.galactic = true;
+    frame.velocity = galaxy::sunVelocityKms().normalized() * (247.0 * units::KMS_TO_AU_PER_DAY);
+
+    // Into the picture and back gives the same point: now, a year on, and 10,000 years on, when
+    // the Sun has carried everything about 520,000 AU
+    const double times[] = {0.0, 365.25, 3.6525e6};
+    const Vector3D points[] = {{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {-5.2, 3.1, 0.4}, {30.0, -12.0, -2.5}};
+    double worstPlace = 0.0;
+    for (const double t : times) {
+        for (const Vector3D& p : points) {
+            const Vector3D q = frame.place(p, t);
+            const double error = (frame.unplace(q, t) - p).magnitude() / std::max(1.0, q.magnitude());
+            worstPlace = std::max(worstPlace, error);
+            CHECK(error < 1e-14, "at day %.0f, point %+.1f, %+.1f, %+.1f came back %.2e off", t, p.x, p.y, p.z, error);
+        }
+    }
+    const Vector3D d = Vector3D(0.3, -0.8, 0.52).normalized();
+    const double turned = (frame.undirection(frame.direction(d)) - d).magnitude();
+    CHECK(turned < 1e-14, "a direction turned into the picture and back is %.2e off", turned);
+    std::printf("  into the picture and back: worst %.2e of the distance, directions %.2e\n", worstPlace, turned);
+
+    // Points on the ecliptic through the target, drawn and clicked again, come back to the same
+    // place, and back in the simulation they keep the target's z
+    frame.now = 1e5;  // 274 years on, 14,000 AU from the start
+    const Vector3D normal = frame.direction(Vector3D(0.0, 0.0, 1.0));
+    const Vector3D across = frame.direction(Vector3D(1.0, 0.0, 0.0));
+    const Vector3D along = frame.direction(Vector3D(0.0, 1.0, 0.0));
+    const Vector3D simTarget(0.3, -0.2, 0.01);
+    const double yaws[] = {0.0, 37.0, -120.0, 179.0};
+    const double pitches[] = {90.0, 60.0, 25.0, 10.0, -40.0};
+    const double offsets[][2] = {{0.0, 0.0}, {0.7, 0.2}, {-0.5, 0.9}, {0.3, -1.0}, {-1.0, -0.6}};
+    double worst = 0.0, worstZ = 0.0;
+    int count = 0, edgeOn = 0;
+    for (const double yaw : yaws) {
+        for (const double pitch : pitches) {
+            Camera camera = makeCamera(yaw, pitch);
+            camera.target = frame.place(simTarget);
+            // Seen nearly edge-on, a pixel covers a long stretch of the plane: skip those views
+            if (std::abs(normal.dot(camera.forwardAxis())) < 0.2) {
+                ++edgeOn;
+                continue;
+            }
+            for (const auto& o : offsets) {
+                const Vector3D p = camera.target + across * o[0] + along * o[1];
+                const std::optional<sf::Vector2f> s = camera.toScreen(p);
+                CHECK(s.has_value(), "yaw %.0f, pitch %.0f: ecliptic point %+.1f, %+.1f is behind the eye", yaw,
+                      pitch, o[0], o[1]);
+                if (!s) continue;
+                const std::optional<Vector3D> q = camera.pick(*s, camera.target, normal);
+                CHECK(q.has_value(), "yaw %.0f, pitch %.0f: picking missed ecliptic point %+.1f, %+.1f", yaw, pitch,
+                      o[0], o[1]);
+                if (!q) continue;
+                const double error = (*q - p).magnitude() / camera.distance;
+                const double offPlane = std::abs(frame.unplace(*q).z - simTarget.z) / camera.distance;
+                worst = std::max(worst, error);
+                worstZ = std::max(worstZ, offPlane);
+                ++count;
+                CHECK(error < 1e-5, "yaw %.0f, pitch %.0f: ecliptic point %+.1f, %+.1f came back %.2e distances away",
+                      yaw, pitch, o[0], o[1], error);
+                CHECK(offPlane < 1e-5, "yaw %.0f, pitch %.0f: the click is %.2e distances off the ecliptic", yaw,
+                      pitch, offPlane);
+            }
+        }
+    }
+    std::printf("  %d ecliptic points (%d edge-on views skipped), worst round trip %.2e, worst off the plane %.2e\n",
+                count, edgeOn, worst, worstZ);
+
+    // On the grid's own plane, the new pick agrees with the grid's
+    const Camera flat = makeCamera(37.0, 60.0);
+    for (const auto& o : offsets) {
+        const sf::Vector2f s = pixel(flat, 300.0 * o[0], 300.0 * o[1]);
+        const std::optional<Vector3D> a = flat.pick(s), b = flat.pick(s, flat.target, Vector3D(0.0, 0.0, 1.0));
+        CHECK(a.has_value() == b.has_value(), "the grid's pick and the new pick disagree on a hit");
+        if (a && b)
+            CHECK((*a - *b).magnitude() <= 1e-15 * flat.distance, "the two picks are %.2e AU apart",
+                  (*a - *b).magnitude());
+    }
+}
+
 struct Test {
     const char* name;
     void (*run)();
@@ -444,6 +571,8 @@ const Test TESTS[] = {
     {"sheet_ball", testSheetBall},
     {"sheet_falling", testSheetFalling},
     {"sheet_center_clock", testSheetCenterClock},
+    {"galaxy_click", testGalaxyClick},
+    {"camera_keep_out", testCameraKeepOut},
 };
 
 }
