@@ -83,6 +83,17 @@ if(MSVC)
         $<$<CONFIG:Release>:/ENTRY:mainCRTStartup>)
 endif()
 
+if(APPLE)
+    # An app bundle, build/nbody.app, so macOS reads app/Info.plist.in. Its NSHighResolutionCapable
+    # is what makes SFML ask for a full-resolution framebuffer on a Retina screen
+    set_target_properties(nbody PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/app/Info.plist.in
+        MACOSX_BUNDLE_BUNDLE_NAME "EMMA"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.emma.nbody"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
+endif()
+
 # Copy the fonts and textures next to the program on every build, so a changed texture gets
 # there even when no code changed. Only files that differ are copied
 add_custom_target(assets ALL
