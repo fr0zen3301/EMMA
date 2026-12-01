@@ -25,6 +25,9 @@ inline constexpr Label LABELS[] = {
     {"Small Magellanic Cloud", ra(0, 52, 44.8), dec(-1, 72, 49, 43), true},
     {"Andromeda Galaxy", ra(0, 42, 44.3), dec(+1, 41, 16, 9), true},
 
+    // The brightest quasar, at magnitude 12.9 a point at the sky image's limit. WEBT's 3C 273 page
+    {"3C 273", ra(12, 29, 6.698), dec(+1, 2, 3, 8.58), false},
+
     // Nebulae and clusters. Sky & Telescope (Carina, Omega Centauri), the Messier list (Lagoon,
     // Pleiades), Turn Left at Orion's nebula table (Orion), Astronomy magazine, February 2024 (Coalsack)
     {"Orion Nebula", ra(5, 35.3), dec(-1, 5, 25), true},

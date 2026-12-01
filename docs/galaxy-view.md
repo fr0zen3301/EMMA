@@ -164,9 +164,21 @@ After 10,000 years the scene's positions are around 500,000 AU from the origin. 
 
 ### Adding bodies
 
-Problem: turning a click in the galaxy view back into a simulation position would be easy, R⁻¹ · (q − D(t)), but the launch direction would need turning back too, and the dashed preview would need its own frame.
+Problem: a click in the galaxy view lands in the picture, but a new body has to start in the simulation. Three things have to be taken back: the point, the launch direction, and the dashed preview of the path. On top of that, the grid there is the Galactic plane, 60.2° to the ecliptic, so a body placed on it would orbit tilted 60° to every planet.
 
-Decision: the galaxy view is for watching. Bodies are added in the normal view, and switching back is one click.
+Decision: clicks land on the ecliptic through the point the camera looks at. That plane is drawn faintly while you place a body. New bodies then orbit in the planets' plane, as they do in the normal view.
+
+The point goes back by undoing the line the whole feature rests on, step by step in reverse:
+
+```
+p = R⁻¹ · (q − D(t)) = Rᵀ · (q − D(t))
+```
+
+The Sun's displacement comes off first, then the rotation is undone. For a rotation, the inverse is the transpose. A direction goes back with Rᵀ alone, since a direction has no position to shift.
+
+The launch velocity needs nothing more. It's measured from the body the new one will orbit, and that body moves with the Sun too, so the Sun's motion cancels out.
+
+The preview is computed in the simulation like any other. Each of its points is then drawn like a trail point, at the time the body will reach it: R · p + D(t). So in the galaxy view the path runs ahead of the Sun as a helix, the way the trails run behind it. At the real speed, Earth's next orbit stretches about 52 AU ahead.
 
 ## Things to try
 
@@ -174,6 +186,7 @@ Decision: the galaxy view is for watching. Bodies are added in the normal view, 
 2. Drag the Sun's speed down to about 50 km/s and watch Earth's trail start to loop. Below about 10 km/s, Neptune loops too.
 3. Set the speed to 0. You see the solar system as it is, tilted about 60° to the Galactic grid, with the Milky Way band lying along the grid.
 4. Turn the galaxy view off and look around. The band now crosses the ecliptic at about 60°, as in the real sky.
+5. In the galaxy view, hover near Earth. The faint grid is the planets' plane, where a new body will go. Click, and the dashed path coils off ahead of the Sun before the body follows it.
 
 ## Glossary
 

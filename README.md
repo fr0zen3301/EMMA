@@ -12,9 +12,10 @@ Everything runs in real units: distances in astronomical units (AU), masses in s
 - Add a black hole of 1 to 10 billion solar masses, spinning or not. It swallows whatever touches its horizon and keeps its own name, even when what fell in was heavier.
 - Add a neutron star of 1.17 to 2.3 solar masses, 24 km across. Up close it's ray traced: light from its far side bends into view, its two hot caps turn with it, and its magnetic field lines and pulsar beams can be drawn on as a diagram. Pushed over 2.3 solar masses, it collapses into a black hole.
 - Switch to the neutron star merger: GW170817's two stars, 100 km apart. Gravitational waves drain their orbit at the rate general relativity predicts, so they spiral together in under half a second and leave a 2.73 solar-mass black hole. Both stars are ray traced in one picture, and the one coming toward you looks brighter.
-- See the real night sky behind everything: NASA's Deep Star Maps, drawn from 1.7 billion stars, with the glowing hydrogen of nebulae such as Orion's and Carina's added from a full-sky H-alpha map. Black holes and neutron stars bend it. Names on the sky labels the Magellanic Clouds, the Andromeda Galaxy, bright nebulae and the brightest stars.
+- Switch to the quasar 3C 273, the first quasar found: a black hole of 260 million solar masses, 550 Mpc away, with the gas clouds the GRAVITY instrument saw orbiting it at 3,000 km/s. Up close it's ray traced with a bright disk and its jet, which moves at 99.6% of the speed of light. The side of the jet coming toward Earth looks about 190,000 times brighter than the side going away, so only one side shows, and seen side-on the jet all but disappears. Details in `docs/quasars.md`.
+- See the real night sky behind everything: NASA's Deep Star Maps, drawn from 1.7 billion stars, with the glowing hydrogen of nebulae such as Orion's and Carina's added from a full-sky H-alpha map. Black holes and neutron stars bend it. Names on the sky labels the Magellanic Clouds, the Andromeda Galaxy, the quasar 3C 273, bright nebulae and the brightest stars.
 - Bend the grid into a sheet that dips where clocks run slower. That's the time part of spacetime's curvature, which is what holds orbits. The sheet is drawn as someone falling freely with the middle of the view would see it, and the sidebar says how slow a clock there runs: exactly, outside a body that doesn't spin, and with general relativity's answer for a ball of even density inside one. Details in `docs/spacetime-grid.md`.
-- Add a body anywhere. A click places it. Pressing and dragging sets its speed and direction, and a dashed line shows where it will go before you let go.
+- Add a body anywhere, in the galaxy view too. A click places it. Pressing and dragging sets its speed and direction, and a dashed line shows where it will go before you let go.
 - Pick Circular orbit and a click puts the new body on a circular orbit around whatever dominates gravity at that spot. That is the Sun almost everywhere, and Earth when you click close to Earth.
 - Run in real time (one second per second, in step with your computer's clock) or at any speed from 0.1 milliseconds per second up to ten years per second. You can also pause, or step one frame at a time.
 - Pick the integrator: velocity Verlet, which is fast and keeps energy steady over the long run, or IAS15, which aims for errors near the rounding limit of a double.
@@ -51,7 +52,7 @@ The rest of the sidebar is split into tabs:
 - View has Follow, which keeps a named body in the middle of the view, the Fit view and Top view buttons, and switches for trails, labels and the grid. Bend the grid turns the grid into a spacetime sheet, with a Depth slider. The Sky slider dims the background sky, down to off, and Names on the sky labels it. For the solar system there's also the galaxy view, with a slider for the Sun's speed and how far the Sun has moved.
 - Physics picks the integrator, velocity Verlet (the default) or IAS15, and switches general relativity on and off, with an Exaggerate slider that multiplies it by up to 100. With relativity on, Gravitational waves drains tight orbits, with its own Exaggerate slider up to a million times. Changing any of these starts the drift readout from a new baseline. Below them are the drift readouts, with a graph of the last 30 seconds, the energy the waves have carried off (which the drift counts back in), the body count and the frame rate.
 - Neutron stars appears whenever a neutron star is on show. Its Go to button follows the first named one from 10 of its radii away, and switches turn on and off light bending, the Doppler effect, the drawn star's turning, a camera's glare, and the field lines. Only the neutron star that looks biggest is ray traced, together with a second one if it's close; the others are drawn as discs.
-- Black holes appears whenever a black hole is on show. Its Go to button jumps to the named one, which is Sgr A* in both the solar system and the S-stars preset. A switch picks how black holes look: Sgr A*'s gas as observed (the default), a thin disk, or no disk. There are also switches for light bending and the Doppler effect, and a brightness slider. Only the hole that looks biggest is ray traced; the others are drawn as markers.
+- Black holes appears whenever a black hole is on show. Its Go to button jumps to the named one, which is Sgr A* in both the solar system and the S-stars preset. In the quasar scene it's 3C 273, looked at from Earth's direction. A switch picks how black holes look: Sgr A*'s gas as observed (the default), a thin disk (the quasar scene's default), or no disk. There are also switches for light bending and the Doppler effect, a Jet switch in the quasar scene, and a brightness slider. Only the hole that looks biggest is ray traced; the others are drawn as markers.
 
 To clear the scene, pick Empty space.
 
@@ -141,6 +142,12 @@ A neutron star is a body of its own type, `BodyType::NeutronStar`: 12 km in radi
 
 A black hole is a body of its own type, `BodyType::BlackHole`. Its radius is its event horizon, r₊ = GM/c² (1 + √(1 − a*²)). For a hole that doesn't spin (a* = 0) that's the Schwarzschild radius, 2GM/c², and it shrinks to 0.53 of that at a* = 0.998, the fastest a hole can spin up by swallowing a disk (Thorne 1974). A hole pulls like any other mass, relativistic term included. Only the hole that looks biggest on screen is ray traced, and the ray tracer treats every hole as one that doesn't spin.
 
+### Quasars
+
+A quasar is a supermassive black hole swallowing gas fast enough to outshine its galaxy. The quasar scene is 3C 273, from the GRAVITY instrument's 2018 measurements: a hole of 2.6 × 10⁸ solar masses, and 48 gas clouds of its broad-line region on circular orbits around it, from 0.23 of their mean radius of 145 light-days outward, tipped up to 45° from the disk. The hole's axis, which its disk and its jet share, is 12° from our line of sight. The clouds have no mass.
+
+The jet moves with a Lorentz factor of 11. Up close, the ray tracer adds its light along every ray, multiplied by the Doppler factor δ = 1/(Γ (1 − β cos θ)) to the power 2 + α, where θ is the angle between the jet's motion and the light's way to the eye and α = 0.8 is the jet's spectral index. That's why the side coming toward us outshines the other, and why the jet fades seen side-on. The hole's tooltip compares its light at 5,100 Å with its Eddington luminosity, 4π G M m_p c / σ_T, the brightest it can shine before its light pushes the gas away. Details in `docs/quasars.md`.
+
 ### The galaxy view
 
 The simulation always runs around the solar system's barycenter, which stays at rest. The galaxy view changes only the picture. It turns everything from ecliptic coordinates into Galactic coordinates, where the grid is the plane of the Milky Way, and slides each point along the Sun's path to where the Sun was at the moment the point was recorded. That path is a circle around the Galactic center, 8.15 kpc away, at the Sun's speed. That is why every trail point carries a time. The orbits themselves don't change: Newton's laws are the same when the whole system moves at a steady speed, and the Galaxy's pull, which bends that motion into a circle, is almost exactly the same on every body. So this is the same motion seen from the Galaxy's frame.
@@ -175,14 +182,14 @@ At solar-system scale a planet is much smaller than a pixel, so every body is dr
 
 ### The sky
 
-The background is the real sky, from `textures/sky.jpg`: NASA's Deep Star Maps 2020, drawn from 1.7 billion stars in the Hipparcos-2, Tycho-2 and Gaia DR2 catalogs, with Finkbeiner's (2003) full-sky H-alpha map added for the glowing hydrogen of nebulae. It's turned into Galactic coordinates with the same matrix as `Galaxy.hpp`, at 8192 × 4096, about one texel per screen pixel, and comes with the repository, so nothing has to be run to see it. A shader draws it, and the ray tracer reads the same map, so black holes and neutron stars bend the real Milky Way. It turns with the view but stays put while you pan and zoom, as real stars would at their distance. Names on the sky labels 20 things on it, each placed from its catalog position through the same matrix.
+The background is the real sky, from `textures/sky.jpg`: NASA's Deep Star Maps 2020, drawn from 1.7 billion stars in the Hipparcos-2, Tycho-2 and Gaia DR2 catalogs, with Finkbeiner's (2003) full-sky H-alpha map added for the glowing hydrogen of nebulae. It's turned into Galactic coordinates with the same matrix as `Galaxy.hpp`, at 8192 × 4096, about one texel per screen pixel, and comes with the repository, so nothing has to be run to see it. A shader draws it, and the ray tracer reads the same map, so black holes and neutron stars bend the real Milky Way. It turns with the view but stays put while you pan and zoom, as real stars would at their distance. Names on the sky labels 21 things on it, each placed from its catalog position through the same matrix.
 
 ## Accuracy and limits
 
-- A body you add starts on the grid, the plane parallel to the ecliptic through the point the camera looks at, and its launch velocity lies in that plane. When you look at the grid edge-on there is nothing to click on, so turn the view first.
+- A body you add starts on the grid, the plane parallel to the ecliptic through the point the camera looks at, and its launch velocity lies in that plane. In the galaxy view, where the grid is the Galactic plane, it starts on the ecliptic through that point instead, drawn faintly while you place it. When you look at the plane edge-on there is nothing to click on, so turn the view first.
 - Gravity is Newtonian plus general relativity's periastron precession, which turns Mercury's orbit 43 arcseconds a century and S2's 12 arcminutes a lap. Relativity's other effects are left out, including its small change to orbital periods, the redshift of S2's light, and the dragging of space around a spinning hole.
 - Offline, the planets start from mean Keplerian elements, good to a fraction of a degree around the year 2000.
-- The galaxy view moves the Sun on a circle around the Galactic center. The Sun's small drifts toward the center and out of the Galactic plane stay straight lines, though they are really slow oscillations tens of millions of years long. Bodies can't be added in the galaxy view.
+- The galaxy view moves the Sun on a circle around the Galactic center. The Sun's small drifts toward the center and out of the Galactic plane stay straight lines, though they are really slow oscillations tens of millions of years long.
 - With Verlet, a split step isn't symplectic, so each close pass leaves a small permanent offset in the energy drift. The planets and the Moon never need split steps. IAS15 isn't symplectic either, but its error through a close pass is far smaller.
 - Merges are perfectly inelastic (the two bodies stick together), so they lower the total energy. The drift readout starts from a new baseline whenever bodies are added, merged or loaded.
 - In the solar system, Sgr A* is drawn but not simulated, so it pulls on nothing. Its pull would be almost the same on every body there and would only move the system as a whole, which the galaxy view already shows. In the Sgr A* and S-stars preset it's a real body. Neither version spins, though the EHT's results suggest the real one does, and its gas is a simple model of the right shape, not a simulation. The thin disk is an illustration: Sgr A* doesn't have one.
@@ -190,6 +197,7 @@ The background is the real sky, from `textures/sky.jpg`: NASA's Deep Star Maps 2
 - Gravitational waves are the leading-order term only, so their pull is rough in the last orbits before two neutron stars touch. The stars aren't stretched by each other's tides, and a merger leaves a black hole straight away: no matter thrown out, no short-lived heavier neutron star, and no spin.
 - Two neutron stars in one ray-traced picture are approximate between them: no exact formula for light near two masses exists, so each ray adds both stars' pulls, exact near each star on its own. The picture is frozen while light crosses it.
 - The sky is the one seen from the Sun, in every scene. In the Alpha Centauri, Sgr A* and merger scenes the real sky would look different, and from kiloparsecs away the Milky Way's band shouldn't surround the camera. Glowing gas comes only from the H-alpha map, so blue reflection nebulae are missing.
+- 3C 273's disk is the same thin disk any hole gets, with colors chosen to look good; a real quasar's disk gives off much of its light in the ultraviolet. The jet's beaming follows the formula, but its shape and its brightness at rest are drawing choices, and it's drawn out to 60 Schwarzschild radii only. Gravity's redshift on the jet's light is left out. The broad-line region's spread of radii is an exponential, since GRAVITY's fitted shape isn't in EMMA's sources, and sources disagree on the jet's speed and angle (`docs/quasars.md`).
 - Inside a body, the clock readout treats it as a ball of even density. Real bodies are denser at the center, so their center clocks run slower than it says.
 - GRAVITY gives the S-stars' orbits as osculating elements near each star's apocenter: 2010.35 for S2, 1977 for S29, 2000 for S38 and 2012 for S55. EMMA starts all four from these elements in 2017.0. S38 passed pericenter in 2003, after the date of its elements, so the 7′ its orbit turned then is missing. Only S2's mass has been measured, so S29, S38 and S55 move as test particles with no mass of their own. A star's mass is a few millionths of Sgr A*'s, so leaving it out doesn't change the orbits.
 
@@ -205,8 +213,10 @@ With Homebrew:
 brew install cmake sfml
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-./build/nbody
+./build/nbody.app/Contents/MacOS/nbody
 ```
+
+On macOS EMMA builds as an app bundle, `build/nbody.app`, so it can draw at the full resolution of a Retina screen. `open build/nbody.app` starts it too.
 
 ### Windows
 
@@ -251,6 +261,9 @@ The tests build along with EMMA. The physics tests link only the engine and don'
 - a pulsar's light cylinder is 47,700 km for each second of spin, and a dipole field line starts and ends on the star's surface
 - the merger scene, as the app starts it, ends in one black hole of 2.73 solar masses, before Peters' time
 - a catalog position turns into the right Galactic direction: Sirius at l = 227.23°, b = −8.89°
+- a jet's Doppler factor matches the published one for S5 1928+738, its apparent speed peaks at √(Γ² − 1), and 3C 273's jet outshines its counterjet about 190,000 times, the same whether worked out from the ratio formula or from the two Doppler factors
+- the Eddington luminosity is 1.26 × 10³¹ W per solar mass, and 3C 273's light at 5,100 Å is about a quarter of its limit
+- the quasar scene puts 3C 273 at Galactic l = 289.95°, b = +64.36°, 550 Mpc out, with its axis 12° from the line of sight at position angle 222°; its clouds are on circular orbits averaging 145 light-days, and keep their distances over 30 years
 - the calendar reads dates correctly, and the Horizons code reads tables, JSON replies and error messages
 - the clock keeps the chosen speed, pauses and steps, and lands on the right moment in real time
 
@@ -266,6 +279,7 @@ The view tests are a separate program, `view_tests`, because the camera and the 
 - in the galaxy view, the Sun's path bends toward the Galactic center by about 80 AU over 10,000 years, stays R₀ from the center a quarter of the way round, and its heading matches the path
 - the bent grid's clocks lose 2.12 × 10⁻⁶ on the Sun's surface, 9.87 × 10⁻⁹ at 1 AU and 6.96 × 10⁻¹⁰ on Earth, run at exactly √(1/3) of the far rate at 1.5 Rs from a black hole, and stop at its horizon; a body's well joins its inside smoothly at the surface; and seen falling at 1 AU, the Sun's slope disappears, leaving a tide that dips along the line to the Sun and rises across it
 - at the center of a 1.46 solar-mass neutron star a clock runs 29.94% slow, Schwarzschild's answer for a ball of even density, against 32.10% from the weak-field ball
+- in the galaxy view, a point sent into the picture and back returns where it started, even 10,000 years on; a click on the tilted ecliptic lands where the point was drawn; and on the ordinary grid the new pick agrees with the old one
 
 Run them from the project folder:
 
@@ -290,7 +304,8 @@ EMMA has two parts. The engine, in `engine/`, is built as the `emma_core` librar
 | `VerletIntegrator.hpp` / `VerletIntegrator.cpp` | Velocity Verlet, split into pieces through close passes |
 | `IAS15Integrator.hpp` / `IAS15Integrator.cpp` | IAS15, which picks its own piece length and aims for errors near the rounding limit |
 | `Collisions.hpp` / `Collisions.cpp` | Swept contact checks and merges |
-| `Presets.hpp` / `Presets.cpp` | The solar system, Alpha Centauri, Sgr A* with the S-stars, and the neutron star merger, each built as a scenario: bodies plus settings |
+| `Presets.hpp` / `Presets.cpp` | The solar system, Alpha Centauri, Sgr A* with the S-stars, the neutron star merger, and the quasar 3C 273, each built as a scenario: bodies plus settings |
+| `Quasar.hpp` | 3C 273's measured numbers, a jet's Doppler factor, apparent speed and brightness against its counterjet, and the Eddington luminosity |
 | `Clock.hpp` / `Clock.cpp` | Time: speed, pause, single steps, real time, and how many fixed steps each frame runs |
 | `Body.hpp` / `Body.cpp` | A single body and its type (ordinary, black hole or neutron star), plus the mass-radius, temperature and color relations |
 | `Octree.hpp` / `Octree.cpp` | Barnes-Hut tree for systems above 64 bodies |
@@ -354,4 +369,5 @@ EMMA has two parts. The engine, in `engine/`, is built as the `emma_core` librar
 - How fast gravitational waves shrink an orbit: P. C. Peters (1964), Physical Review 136, B1224. The pull that does it: M. E. Pati & C. M. Will (2002), Physical Review D 65, 104008.
 - The clock inside a ball of even density: K. Schwarzschild (1916), Sitzungsberichte der Königlich Preußischen Akademie der Wissenschaften, 424. No star more compact than Rs/R = 8/9: H. A. Buchdahl (1959), Physical Review 116, 1027.
 - The sky: NASA/Goddard Space Flight Center Scientific Visualization Studio, Deep Star Maps 2020, https://svs.gsfc.nasa.gov/4851. Gaia DR2: ESA/Gaia/DPAC. Public domain. The H-alpha map: D. P. Finkbeiner (2003), ApJS 146, 407, from NASA's LAMBDA archive.
-- The positions of the names on the sky: Sky & Telescope's Binocular Stargazing Catalogue, the Messier catalogue, Turn Left at Orion, Astronomy magazine, and lists of the brightest stars, each named in `app/SkyLabels.hpp`.
+- The positions of the names on the sky: Sky & Telescope's Binocular Stargazing Catalogue, the Messier catalogue, Turn Left at Orion, Astronomy magazine, the Whole Earth Blazar Telescope, and lists of the brightest stars, each named in `app/SkyLabels.hpp`.
+- 3C 273's black hole mass, distance and broad-line region: GRAVITY Collaboration (2018), Nature 563, 657. Its jet's Lorentz factor, its Hbeta lag and width, and its light at 5,100 Å: Z.-X. Zhang et al. (2019), ApJ 876, 49. The jet to counterjet ratio and the jet's spectral index: T. J.-L. Courvoisier (1998), Astronomy and Astrophysics Review 9, 1. Its position and redshift: the Whole Earth Blazar Telescope's 3C 273 page. The rest of the quasar's sources are listed in `docs/quasars.md`.

@@ -47,6 +47,11 @@ uniform vec4 uShells;      // where the drawn field lines cross the magnetic equ
 uniform vec2 uBeam;        // a beam's half width (radians) and length (star radii)
 uniform float uGlare;      // 1 = add a camera's glare round the stars
 
+// A quasar's jet, along uAxis both ways
+uniform float uJetBeta;    // the jet's speed, a fraction of c; 0 = no jet
+uniform float uJetIndex;   // its spectral index: its light falls as frequency^-uJetIndex
+uniform float uJetLength;  // how far out it's drawn
+
 const float PI = 3.14159265;
 const float SQRT_PI = 1.7724539;
 const float DISK_IN = 3.0;        // the disk's inner edge
@@ -60,6 +65,12 @@ const float FIELD_REACH = 6.0;        // star radii: the outermost drawn field l
 const float FIELD_STEP = 0.08;        // star radii: the longest step among the field lines
 const float GLARE_REACH = 0.25;       // star radii: how far glare spreads past the edge
 const float GLARE_GLOW = 0.8;
+// The jet's shape and brightness are drawing choices: 3C 273's jet isn't resolved this close in
+const float JET_BASE = 3.0;           // where it starts to show
+const float JET_WIDTH = 0.5;          // its half width there
+const float JET_SPREAD = 0.06;        // how much its half width grows along it, per unit of length
+const float JET_GLOW = 0.1;           // the light a ray picks up crossing it, if it weren't moving
+const vec3 JET_COLOR = vec3(0.55, 0.7, 1.0);  // bluish, like 3C 273's optical jet
 
 float hash(float n) { return fract(sin(n * 127.1) * 43758.5453); }
 
@@ -208,6 +219,29 @@ float fieldGlow(vec3 p, float R, vec3 m, vec3 e1, float ds) {
     return glow;
 }
 
+// The light a jet sends along a ray at p, toward the eye in direction toEye, per unit of path, for
+// a ray that samples it every ds. Across, it's a soft-edged tube, widened to the step if it's
+// thinner, like the beams above. Its brightness is multiplied by the Doppler factor to the power
+// 2 + alpha, the boost for a steady jet: each side moves away from the hole, so the side coming
+// toward the eye is brightened and the other dimmed (docs/quasars.md)
+float jetGlow(vec3 p, vec3 toEye, float ds) {
+    float z = dot(p, uAxis);
+    float along = abs(z);
+    if (along < 0.5 * JET_BASE || along > uJetLength) return 0.0;
+    float d = length(p - uAxis * z);
+    float w = JET_WIDTH + JET_SPREAD * along;
+    float we = max(w, 0.5 * ds);
+    float fade = smoothstep(0.5 * JET_BASE, JET_BASE, along) * (1.0 - smoothstep(0.6 * uJetLength, uJetLength, along));
+    float boost = 1.0;
+    if (uDoppler > 0.5) {
+        float gamma = 1.0 / sqrt(1.0 - uJetBeta * uJetBeta);
+        float cosAngle = (z > 0.0 ? 1.0 : -1.0) * dot(uAxis, toEye);
+        float delta = 1.0 / (gamma * (1.0 - uJetBeta * cosAngle));
+        boost = pow(delta, 2.0 + uJetIndex);
+    }
+    return JET_GLOW * boost * fade * w / (SQRT_PI * we * we) * exp(-d * d / (we * we));
+}
+
 void main() {
     vec2 q = gl_FragCoord.xy - uCenter;
     vec3 v = normalize(uForward * uFocal + uRight * q.x + uUp * q.y);
@@ -220,6 +254,7 @@ void main() {
     float cover = 0.0;       // how much the disk blocks what's behind it
     float glow = 0.0;        // light from the gas
     float field = 0.0;       // light from the field lines and beams
+    float jet = 0.0;         // light from a quasar's jet
     float closest1 = 1000.0; // how close the ray came to each star's surface, in that star's radii
     float closest2 = 1000.0;
     // 1 = fell in, 2 = escaped, 3 = hidden behind the disk, 4 = hit the first star, 5 = hit the second
@@ -281,6 +316,13 @@ void main() {
                 float g = shift(m, normalize(v), 0.8);
                 glow += j * g * g * g * g * length(xn - x);
             }
+        }
+
+        if (uJetBeta > 0.0) {
+            // The jet the ray passes on this step, unless the disk is in front of it
+            vec3 mid = 0.5 * (x + xn);
+            float ds = length(xn - x);
+            jet += (1.0 - cover) * jetGlow(mid, -normalize(v), ds) * ds;
         }
 
         if (uFieldLines > 0.5) {
@@ -363,6 +405,7 @@ void main() {
         if (stop != 5 && uCompanion > 0.5) extra += GLARE_GLOW * exp(-max(closest2, 0.0) / GLARE_REACH);
     }
     color += (vec3(1.0) - color) * (vec3(1.0) - exp(-blackbody(40000.0) * extra * uExposure));
+    color += (vec3(1.0) - color) * (vec3(1.0) - exp(-JET_COLOR * jet * uExposure));
     gl_FragColor = vec4(color, 1.0);
 }
 )";

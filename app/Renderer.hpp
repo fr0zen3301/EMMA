@@ -27,6 +27,8 @@ public:
         bool bendLight = true;   // false = light goes straight, to show what gravity does
         bool doppler = true;     // moving gas changes color and brightness
         float brightness = 0.f;  // log2 of the exposure
+        double jetLorentz = 0.0; // a jet along the hole's axis, moving with this Lorentz factor; 0 = no jet
+        double jetIndex = 0.0;   // the jet's spectral index: its light falls as frequency^-jetIndex
     };
 
     // A black hole to draw: a black-hole body, or Sgr A* as seen from the solar system
@@ -227,7 +229,7 @@ private:
     double nearestPc = 1.0;              // the nearest star painted, last time
     sf::Clock sinceBake;
     sf::RenderTexture traced;            // the last ray-traced picture
-    std::array<double, 21> traceKey{};   // the view it was drawn for
+    std::array<double, 23> traceKey{};   // the view it was drawn for
     std::array<double, 24> motionKey{};  // where the neutron stars in it were, and how far they'd turned
     bool tracedOnce = false;
     float tracedScale = 0.f;             // its resolution, as a fraction of full size

@@ -366,8 +366,8 @@ void viewTab(UiState& st, const Stats& stats, Preset preset, const std::vector<B
         tip("Galaxies, nebulae and the brightest stars. Hidden while a black hole or neutron star bends the "
             "view, since they'd point where things would be without the bending");
         ImGui::Checkbox("Sun's sky everywhere", &st.sunSkyEverywhere);
-        tip("The sky as seen from the Sun, wherever the camera is. Off, the Galactic center and the merger have "
-            "black skies: from there our sky has faded out, and nobody has mapped theirs");
+        tip("The sky as seen from the Sun, wherever the camera is. Off, the Galactic center, the merger and the "
+            "quasar have black skies: from there our sky has faded out, and nobody has mapped theirs");
         ImGui::Unindent();
     }
 
@@ -462,22 +462,35 @@ void blackHoleTab(UiState& st, Preset preset, const char* holeName) {
     if (holeName) {
         const std::string go = std::string("Go to ") + holeName;
         if (ImGui::Button(go.c_str(), ImVec2(-FLT_MIN, 0.f))) st.goToHoleRequested = true;
-        tip(preset == Preset::SolarSystem ? "Jump 8.15 kpc to the Galactic center and look at the hole"
-                                          : "Jump to it and look at the hole");
+        if (preset == Preset::SolarSystem) tip("Jump 8.15 kpc to the Galactic center and look at the hole");
+        else if (preset == Preset::Quasar) tip("Look at it from Earth's direction, 80 Rs away");
+        else tip("Jump to it and look at the hole");
     }
+    const bool quasarScene = preset == Preset::Quasar;
     segmented("##look", st.holeLook, {"Real gas", "Thin disk", "No disk"},
-              {"The dim hot gas Sgr A* really has", "A textbook disk. Sgr A* doesn't have one",
+              {quasarScene ? "The dim hot gas of a hole that's barely eating, like Sgr A*"
+                           : "The dim hot gas Sgr A* really has",
+               quasarScene ? "The bright disk that makes a quasar shine" : "A textbook disk. Sgr A* doesn't have one",
                "Only the stars, bent around the hole"});
     ImGui::Checkbox("Bend light", &st.holeBendLight);
     tip("Turn off to see the view without gravity");
     ImGui::SameLine(style.WindowPadding.x + LABEL_WIDTH + 20.f);
     ImGui::Checkbox("Doppler", &st.holeDoppler);
-    tip("Gas moving toward you looks brighter and bluer");
+    tip(quasarScene ? "Gas and jet moving toward you look brighter and bluer, and away dimmer"
+                    : "Gas moving toward you looks brighter and bluer");
+    if (quasarScene) {
+        ImGui::Checkbox("Jet", &st.jet);
+        tip("3C 273's jet, moving at 99.6% of the speed of light. With Doppler on, the half coming toward Earth "
+            "looks about 190,000 times brighter than the half going away, which is why only one is seen");
+    }
     rowLabel("Brightness");
     ImGui::SetNextItemWidth(-1.f);
     const std::string exposure = printf_string("%.1fx", std::pow(2.0, static_cast<double>(st.holeBrightness)));
     ImGui::SliderFloat("##holebrightness", &st.holeBrightness, -2.f, 2.f, exposure.c_str());
     hint("Up close, the biggest-looking hole is ray traced.");
+    if (quasarScene && st.jet)
+        hint("Turn the view to look at the jet from the side and it all but disappears: its light is beamed "
+             "forward, along its motion.");
 }
 
 // The Neutron stars tab: how they look up close
@@ -567,7 +580,7 @@ void drawSidebar(UiState& st, emma::Clock& clock, const Stats& stats, Preset pre
     // The system, with Reset beside it
     // In Preset's order, so an entry's place in the list is its preset's number
     static const char* const names[] = {"Solar system", "Alpha Centauri", "Sgr A* and the S-stars",
-                                        "Neutron star merger", "Empty space"};
+                                        "Neutron star merger", "Quasar 3C 273", "Empty space"};
     constexpr float RESET_WIDTH = 56.f;
     int current = static_cast<int>(preset);
     ImGui::SetNextItemWidth(-(RESET_WIDTH + style.ItemSpacing.x));
@@ -587,6 +600,10 @@ void drawSidebar(UiState& st, emma::Clock& clock, const Stats& stats, Preset pre
     case Preset::NeutronStarMerger:
         hint("GW170817's two neutron stars, 100 km apart. Gravitational waves bring them together in 0.4 s, "
              "sooner with relativity's extra pull.");
+        break;
+    case Preset::Quasar:
+        hint("The first quasar found: a black hole of 260 million Suns, 550 Mpc away, and the gas clouds GRAVITY "
+             "saw orbiting it. Go to it from the Black holes tab to see its disk and jet.");
         break;
     case Preset::Empty: hint("Nothing yet. Click to add bodies."); break;
     }

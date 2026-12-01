@@ -8,6 +8,7 @@
 #include "emma/Constants.hpp"
 #include "emma/Galaxy.hpp"
 #include "emma/Horizons.hpp"
+#include "emma/Quasar.hpp"
 #include "emma/Simulation.hpp"
 #include "imgui.h"
 #include "imgui-SFML.h"
@@ -43,6 +44,9 @@ const sf::Color ECLIPTIC_COLOR(217, 207, 255, 70);  // the plane clicks land on 
 constexpr double HOLE_VIEW_DISTANCE = 28.0;  // Rs: how far "Go to" puts the camera from a hole
 constexpr double HOLE_MIN_DISTANCE = 3.0;    // Rs: the closest the camera gets to a hole
 constexpr double HOLE_VIEW_TILT = 7.0;       // degrees above the disk that "Go to" looks from
+// Rs: how far "Go to" puts the camera from 3C 273. It looks from Earth's direction, nearly down the
+// jet, so it stands back far enough to see the jet's near end without being inside it
+constexpr double QUASAR_VIEW_DISTANCE = 80.0;
 constexpr float DOUBLE_CLICK_SECONDS = 0.4f; // longest gap between the two clicks of a double-click
 constexpr float GLIDE_SECONDS = 0.4f;        // how long the camera takes to glide to a body
 constexpr double FOLLOW_MIN_RADII = 1.15;    // the closest the camera gets to a body, in its radii
@@ -106,6 +110,7 @@ int main(int argc, char** argv) {
 
     bool presetTurnedView = false;  // the last preset turned the camera, so turn it back next time
     auto loadPreset = [&](Preset preset) {
+        const Preset before = sim.preset();
         sim.load(preset, preset == Preset::SolarSystem && solarStart ? &*solarStart : nullptr);
         camera.fit(sim.viewRadius());
         const Vector3D look = sim.lookDirection();
@@ -123,6 +128,14 @@ int main(int argc, char** argv) {
         clock.live = preset == Preset::SolarSystem;  // the solar system starts in real time
         // The merger scene shows the field lines, like the pictures people know
         if (preset == Preset::NeutronStarMerger) state.fieldLines = true;
+        // A quasar shines because of its bright disk, so the quasar scene starts with the thin disk and
+        // the jet. Leaving it goes back to the real gas, Sgr A*'s look
+        if (preset == Preset::Quasar) {
+            state.holeLook = 1;
+            state.jet = true;
+        } else if (before == Preset::Quasar) {
+            state.holeLook = 0;
+        }
     };
     auto describeStart = [&]() -> std::string {
         if (!solarStart) return "Mean orbits for 1 January 2000.";
@@ -222,7 +235,17 @@ int main(int argc, char** argv) {
     // A line for a black hole's tooltip saying where it is
     auto holeWhere = [&](const Renderer::BlackHoleShot& shot) -> std::string {
         const std::vector<Body>& bodies = sim.getBodies();
-        char line[160];
+        char line[240];
+        if (sim.preset() == Preset::Quasar && shot.hole.name == quasar::NAME) {
+            // How far, and how bright for its mass
+            const double suns = quasar::L5100_W / quasar::SOLAR_LUMINOSITY_W;
+            const double share = quasar::L5100_W / quasar::eddingtonLuminosityW(quasar::MASS);
+            std::snprintf(line, sizeof(line),
+                          "Distance: %.0f Mpc, redshift %.3f\nIts light at 5100 angstroms alone: %.1f trillion Suns,\n"
+                          "%.0f%% of its Eddington limit",
+                          quasar::DISTANCE_PC / 1e6, quasar::REDSHIFT, suns / 1e12, 100.0 * share);
+            return line;
+        }
         if (shot.hole.body < 0) {
             double sunDistance = galaxy::R0_AU;
             for (const Body& b : bodies)
@@ -513,7 +536,16 @@ int main(int argc, char** argv) {
                     }
                 }
             }
-            if (holeMass > 0.0) {
+            const Vector3D earthward = sim.lookDirection();
+            if (holeMass > 0.0 && sim.preset() == Preset::Quasar && holeTarget == quasar::NAME &&
+                earthward.lengthSquared() > 0.0) {
+                // 3C 273 is looked at the way we see it, from Earth's direction, 12 degrees off its jet
+                state.follow = holeTarget;
+                glideFrom.reset();
+                camera.distance = QUASAR_VIEW_DISTANCE * blackhole::schwarzschildRadiusAU(holeMass);
+                const Vector3D d = earthward.normalized();
+                camera.setAngles(std::atan2(-d.x, d.y), -std::asin(std::clamp(d.z, -1.0, 1.0)));
+            } else if (holeMass > 0.0) {
                 state.follow = holeTarget;
                 glideFrom.reset();  // jump straight there
                 camera.distance = HOLE_VIEW_DISTANCE * blackhole::schwarzschildRadiusAU(holeMass);
@@ -726,7 +758,15 @@ int main(int argc, char** argv) {
         const Renderer::BlackHoleLook look{state.holeLook, state.holeBendLight, state.holeDoppler,
                                            state.holeBrightness};
         std::vector<Renderer::BlackHoleShot> holes;
-        if (traced < sights.size()) holes.push_back(renderer.drawBlackHole(window, camera, frame, look, sights[traced], true));
+        if (traced < sights.size()) {
+            // 3C 273 gets its jet. Other holes have none
+            Renderer::BlackHoleLook tracedLook = look;
+            if (state.jet && sim.preset() == Preset::Quasar && sights[traced].name == quasar::NAME) {
+                tracedLook.jetLorentz = quasar::JET_LORENTZ;
+                tracedLook.jetIndex = quasar::JET_SPECTRAL_INDEX;
+            }
+            holes.push_back(renderer.drawBlackHole(window, camera, frame, tracedLook, sights[traced], true));
+        }
         for (std::size_t k = 0; k < sights.size(); ++k)
             if (k != traced) holes.push_back(renderer.drawBlackHole(window, camera, frame, look, sights[k], false));
         lastHoles = holes;

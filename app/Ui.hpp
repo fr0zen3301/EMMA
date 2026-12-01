@@ -38,6 +38,7 @@ struct UiState {
     bool holeBendLight = true;
     bool holeDoppler = true;
     float holeBrightness = 0.f;   // log2 of the exposure
+    bool jet = true;              // draw 3C 273's jet, in the quasar scene
     float skyBrightness = 1.f;    // the background sky: 1 = as converted, 0 = off
     bool skyNames = false;        // names of galaxies, nebulae and bright stars on the sky
     bool sunSkyEverywhere = false;  // the sky as seen from the Sun, wherever the camera is

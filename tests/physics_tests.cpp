@@ -14,6 +14,7 @@
 #include "emma/IAS15Integrator.hpp"
 #include "emma/NeutronStar.hpp"
 #include "emma/Octree.hpp"
+#include "emma/Quasar.hpp"
 #include "emma/Simulation.hpp"
 #include "emma/Spin.hpp"
 #include "emma/VerletIntegrator.hpp"
@@ -1220,6 +1221,141 @@ void testNeutronStarTides() {
     CHECK(km > 24.0 && km < 27.0, "they touch %.2f km apart, expected a little over 24", km);
 }
 
+void testQuasarBeaming() {
+    // A published Doppler factor: S5 1928+738's jet, Lorentz factor 8.1 at 7 degrees to our line
+    // of sight, has delta of about 8 (arXiv 1402.2644)
+    const double s5 = quasar::dopplerFactor(8.1, 7.0 * units::DEG);
+    std::printf("  S5 1928+738: delta %.2f, published about 8\n", s5);
+    CHECK(std::abs(s5 - 8.0) < 0.3, "S5 1928+738's Doppler factor came out %.3f, published about 8", s5);
+
+    // The faster-than-light look is biggest at cos angle = beta, where it's beta gamma = sqrt(gamma^2 - 1)
+    const double gamma = quasar::JET_LORENTZ, beta = quasar::speedFromLorentz(gamma);
+    const double peak = quasar::apparentSpeed(gamma, std::acos(beta));
+    CHECK(relative(peak, std::sqrt(gamma * gamma - 1.0)) < 1e-12, "at cos angle = beta the jet seems to move %.12f c, "
+          "expected sqrt(gamma^2 - 1) = %.12f c", peak, std::sqrt(gamma * gamma - 1.0));
+    double largest = 0.0;
+    for (int i = 1; i < 9000; ++i) largest = std::max(largest, quasar::apparentSpeed(gamma, i * 0.01 * units::DEG));
+    CHECK(largest <= peak * (1.0 + 1e-12), "an angle gave %.6f c, more than the peak %.6f c", largest, peak);
+
+    // 3C 273's jet, 12 degrees from our line of sight. Its parts are seen moving several times faster
+    // than light; one measured 6.5 c (Savolainen et al., arXiv 0708.0144)
+    const double angle = quasar::INCLINATION_DEG * units::DEG;
+    const double seen = quasar::apparentSpeed(gamma, angle);
+    const double toward = quasar::dopplerFactor(gamma, angle);
+    const double away = quasar::dopplerFactor(gamma, units::PI - angle);
+    const double ratio = quasar::jetToCounterjet(gamma, angle, quasar::JET_SPECTRAL_INDEX);
+    std::printf("  3C 273: beta %.5f, seen moving %.2f c, delta %.3f toward us and %.4f away, jet %.3g times "
+                "the counterjet\n", beta, seen, toward, away, ratio);
+    CHECK(seen > 5.0 && seen < 15.0, "3C 273's jet seems to move %.2f c, outside the measured range", seen);
+    // The ratio is the two Doppler factors' ratio to the power 2 + alpha: two ways to the same number
+    const double fromDeltas = std::pow(toward / away, 2.0 + quasar::JET_SPECTRAL_INDEX);
+    CHECK(relative(ratio, fromDeltas) < 1e-10, "the jet to counterjet ratio is %.6g, from the Doppler factors %.6g",
+          ratio, fromDeltas);
+    // The sidebar says about 190,000
+    CHECK(ratio > 1.8e5 && ratio < 2.0e5, "the jet outshines the counterjet %.3g times, the sidebar says 190,000",
+          ratio);
+    // Seen side-on the jet is dimmed, not brightened: delta = 1 / gamma
+    CHECK(relative(quasar::dopplerFactor(gamma, 0.5 * units::PI), 1.0 / gamma) < 1e-12,
+          "side-on the Doppler factor is %.6f, expected 1 / gamma", quasar::dopplerFactor(gamma, 0.5 * units::PI));
+}
+
+void testEddingtonLuminosity() {
+    // 4 pi G M m_p c / sigma_T is 1.26e38 erg/s, 1.26e31 W, per solar mass (arXiv 1807.11489, eq. 5.18)
+    const double perSun = quasar::eddingtonLuminosityW(1.0);
+    std::printf("  per solar mass: %.4e W\n", perSun);
+    CHECK(relative(perSun, 1.26e31) < 5e-3, "the Eddington luminosity is %.4e W per solar mass, expected 1.26e31",
+          perSun);
+    CHECK(relative(quasar::eddingtonLuminosityW(quasar::MASS), quasar::MASS * perSun) < 1e-12,
+          "the Eddington luminosity isn't proportional to the mass");
+
+    // 3C 273's light at 5100 angstroms alone is about a quarter of its hole's limit
+    const double limit = quasar::eddingtonLuminosityW(quasar::MASS);
+    const double share = quasar::L5100_W / limit;
+    std::printf("  3C 273: limit %.3e W; its light at 5100 angstroms, %.3e W, is %.1f%% of it, %.2e Suns\n", limit,
+                quasar::L5100_W, 100.0 * share, quasar::L5100_W / quasar::SOLAR_LUMINOSITY_W);
+    CHECK(share > 0.2 && share < 0.3, "3C 273's light at 5100 angstroms is %.3f of its limit, expected about 0.26",
+          share);
+}
+
+void testQuasar3C273() {
+    Simulation sim;
+    sim.load(Preset::Quasar);
+    const std::vector<Body>& bodies = sim.getBodies();
+    CHECK(bodies.size() == 1 + QUASAR_CLOUDS, "the scene has %zu bodies, expected the hole and %zu clouds",
+          bodies.size(), QUASAR_CLOUDS);
+    if (bodies.size() != 1 + QUASAR_CLOUDS) return;
+    const Body& hole = bodies[0];
+    CHECK(hole.isBlackHole() && hole.name == quasar::NAME && hole.mass == quasar::MASS,
+          "the first body isn't 3C 273's hole of 2.6e8 solar masses");
+
+    // Where it is: 550 Mpc away, at Galactic l = 289.95, b = +64.36 (Courvoisier 1998)
+    const Vector3D place = sim.placePc();
+    const double l = std::fmod(std::atan2(place.y, place.x) / units::DEG + 360.0, 360.0);
+    const double b = std::asin(place.z / place.magnitude()) / units::DEG;
+    std::printf("  at %.3g pc, l = %.3f, b = %.3f\n", place.magnitude(), l, b);
+    CHECK(relative(place.magnitude(), quasar::DISTANCE_PC) < 1e-9, "it's %.6g pc away, expected 5.5e8",
+          place.magnitude());
+    CHECK(std::abs(l - 289.95) < 0.02 && std::abs(b - 64.36) < 0.02,
+          "it's at l = %.3f, b = %.3f, expected 289.95, +64.36", l, b);
+
+    // The jet's axis: 12 degrees from the line of sight toward us, at position angle 222 degrees
+    const galaxy::SkyFrame sky = galaxy::skyFrame(quasar::RA_DEG * units::DEG, quasar::DEC_DEG * units::DEG);
+    const Vector3D axis = hole.spinAxis;
+    const double tilt = std::acos(std::clamp(axis.dot(-sky.away), -1.0, 1.0)) / units::DEG;
+    const double pa = std::fmod(std::atan2(axis.dot(sky.east), axis.dot(sky.north)) / units::DEG + 360.0, 360.0);
+    CHECK(std::abs(tilt - quasar::INCLINATION_DEG) < 1e-9, "the jet is %.9f degrees from our line of sight, "
+          "expected 12", tilt);
+    CHECK(std::abs(pa - quasar::JET_PA_DEG) < 1e-9, "the jet's position angle is %.9f degrees, expected 222", pa);
+    CHECK(relative(sim.lookDirection(), sky.away) < 1e-12, "the camera doesn't start out looking from Earth");
+
+    // The clouds: circular orbits, tipped at most 45 degrees from the disk, going round the same way,
+    // from 0.23 of the mean radius out, and averaging close to GRAVITY's 145 light-days
+    const double mean = quasar::BLR_RADIUS_LIGHT_DAYS * quasar::AU_PER_LIGHT_DAY;
+    const double mu = units::G * quasar::MASS;
+    double sum = 0.0, worstCircle = 0.0, steepest = 0.0, innermost = 1e300;
+    for (std::size_t i = 1; i < bodies.size(); ++i) {
+        const Body& c = bodies[i];
+        const double r = c.position.magnitude();
+        sum += r;
+        innermost = std::min(innermost, r);
+        worstCircle = std::max(worstCircle, std::abs(c.velocity.lengthSquared() * r / mu - 1.0) +
+                                                std::abs(c.position.dot(c.velocity)) / (r * c.velocity.magnitude()));
+        const Vector3D normal = c.position.cross(c.velocity).normalized();
+        steepest = std::max(steepest, std::acos(std::clamp(normal.dot(axis), -1.0, 1.0)) / units::DEG);
+        CHECK(c.mass == 0.0 && !c.isNamed(), "a cloud has a mass or a name");
+    }
+    const double average = sum / static_cast<double>(QUASAR_CLOUDS);
+    const double speed = std::sqrt(mu / mean) / units::KMS_TO_AU_PER_DAY;
+    std::printf("  clouds: average %.1f light-days, innermost %.1f, steepest orbit %.1f degrees from the disk; "
+                "%.0f km/s at the mean radius\n",
+                average / quasar::AU_PER_LIGHT_DAY, innermost / quasar::AU_PER_LIGHT_DAY, steepest, speed);
+    CHECK(worstCircle < 1e-12, "a cloud's orbit is %.2e off circular", worstCircle);
+    CHECK(steepest <= quasar::BLR_HALF_OPENING_DEG + 1e-9, "a cloud orbits %.3f degrees from the disk, more than 45",
+          steepest);
+    CHECK(innermost >= quasar::BLR_INNER_FRACTION * mean * (1.0 - 1e-12), "a cloud is inside the inner edge");
+    CHECK(relative(average, mean) < 0.03, "the clouds average %.1f light-days, expected about 145",
+          average / quasar::AU_PER_LIGHT_DAY);
+    // The broad lines are this wide because of these speeds: Hbeta's full width at half maximum is
+    // 3314 km/s (Zhang et al. 2019). The orbital speed at the mean radius should be close to it
+    CHECK(speed > 0.5 * 3314.0 && speed < 2.0 * 3314.0, "at the mean radius clouds move %.0f km/s, far from the "
+          "lines' 3314 km/s", speed);
+
+    // Run it 30 years, about the innermost cloud's orbit. Nothing merges, and the clouds keep their
+    // distance: the step is short enough
+    std::vector<double> before;
+    for (const Body& c : bodies) before.push_back(c.position.magnitude());
+    const double years = 30.0;
+    while (sim.time() < years * units::DAYS_PER_YEAR) sim.step();
+    CHECK(sim.getBodies().size() == 1 + QUASAR_CLOUDS, "after 30 years there are %zu bodies", sim.getBodies().size());
+    double drift = 0.0;
+    for (std::size_t i = 1; i < sim.getBodies().size() && i < before.size(); ++i) {
+        const Body& c = sim.getBodies()[i];
+        drift = std::max(drift, std::abs((c.position - sim.getBodies()[0].position).magnitude() / before[i] - 1.0));
+    }
+    std::printf("  after 30 years, the clouds' distances changed by at most %.2e\n", drift);
+    CHECK(drift < 1e-4, "after 30 years a cloud's distance changed by %.2e", drift);
+}
+
 struct Test {
     const char* name;
     void (*run)();
@@ -1269,6 +1405,9 @@ const Test TESTS[] = {
     {"sky_direction", testSkyDirection},
     {"neutron_star_tides", testNeutronStarTides},
     {"sky_elsewhere", testSkyElsewhere},
+    {"quasar_beaming", testQuasarBeaming},
+    {"eddington_luminosity", testEddingtonLuminosity},
+    {"quasar_3c273", testQuasar3C273},
 };
 
 }

@@ -9,7 +9,10 @@
 namespace emma {
 
 // Listed in the sidebar in this order. The list of names in Ui.cpp must follow it
-enum class Preset { SolarSystem = 0, AlphaCentauri = 1, GalacticCenter = 2, NeutronStarMerger = 3, Empty = 4 };
+enum class Preset { SolarSystem = 0, AlphaCentauri = 1, GalacticCenter = 2, NeutronStarMerger = 3, Quasar = 4, Empty = 5 };
+
+// How many gas clouds the quasar scene puts in 3C 273's broad-line region
+constexpr std::size_t QUASAR_CLOUDS = 48;
 
 // The solar system's bodies: Sun, Mercury, Venus, Earth, Moon, Mars, Jupiter, Saturn,
 // Uranus, Neptune

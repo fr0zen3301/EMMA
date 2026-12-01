@@ -1,8 +1,12 @@
 #include "emma/Presets.hpp"
 #include "emma/Galaxy.hpp"
 #include "emma/Gravity.hpp"
+#include "emma/Quasar.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <random>
 
 namespace emma {
 
@@ -270,6 +274,65 @@ Scenario neutronStarMerger(double relativity) {
     return s;
 }
 
+// 3C 273, the first quasar found: its black hole, and the gas clouds of its broad-line region as
+// GRAVITY modeled them in 2018 (docs/quasars.md). The hole's axis is the jet's, tipped 12 degrees
+// from our line of sight toward the jet's position angle on the sky. The clouds are on circular
+// orbits, the model GRAVITY fitted, and weigh nothing next to the hole
+Scenario quasar3C273() {
+    Scenario s;
+    s.step = 10.0;  // days: the innermost clouds take about 29 years to go round
+    s.hasCalendar = false;
+    const double meanRadius = quasar::BLR_RADIUS_LIGHT_DAYS * quasar::AU_PER_LIGHT_DAY;  // about 25,000 AU
+    s.viewRadius = 2.0 * meanRadius;
+    s.timeScale = 5.0 * units::DAYS_PER_YEAR;  // five years a second: a cloud at the mean radius goes round in 49 s
+    // Seen from Earth, the way GRAVITY saw it
+    const galaxy::SkyFrame sky = galaxy::skyFrame(quasar::RA_DEG * units::DEG, quasar::DEC_DEG * units::DEG);
+    s.lookDirection = sky.away;
+    s.placePc = galaxy::skyDirection(quasar::RA_DEG, quasar::DEC_DEG) * quasar::DISTANCE_PC;
+
+    // The axis the jet comes toward us along, and the disk and clouds turn around
+    const double incl = quasar::INCLINATION_DEG * units::DEG, pa = quasar::JET_PA_DEG * units::DEG;
+    const Vector3D onSky = sky.north * std::cos(pa) + sky.east * std::sin(pa);
+    const Vector3D axis = (sky.away * -std::cos(incl) + onSky * std::sin(incl)).normalized();
+    s.bodies.push_back(Body::blackHole(quasar::NAME, "Supermassive black hole, a quasar", quasar::MASS, 0.0, axis,
+                                       Vector3D(), Vector3D()));
+
+    // Two directions flat across the disk
+    const Vector3D across = axis.cross(sky.away).normalized();
+    const Vector3D across2 = axis.cross(across);
+
+    // GRAVITY's model spreads the clouds from 0.23 of the mean radius outward, over a distribution
+    // whose shape it fitted too. Here the shape is an exponential, cut off at 4, and the radii are its
+    // quantiles, evenly spaced through it, so their average stays within a few percent of the mean
+    // radius whatever the random numbers. Each cloud's orbit is tipped
+    // up to 45 degrees from the disk, evenly, which way and where on it from a fixed seed. The
+    // seed's numbers are the same on every compiler; the standard distributions' aren't, so the
+    // conversion to a fraction is written out
+    std::mt19937 random(273);
+    auto fraction = [&random] { return (static_cast<double>(random()) + 0.5) / 4294967296.0; };
+    const double halfOpening = quasar::BLR_HALF_OPENING_DEG * units::DEG;
+    const double mu = units::G * quasar::MASS;
+    for (std::size_t k = 0; k < QUASAR_CLOUDS; ++k) {
+        const double quantile = (static_cast<double>(k) + 0.5) / static_cast<double>(QUASAR_CLOUDS);
+        const double spread = std::min(-std::log(1.0 - quantile), 4.0);
+        const double r = meanRadius * (quasar::BLR_INNER_FRACTION + (1.0 - quasar::BLR_INNER_FRACTION) * spread);
+        const double tilt = (2.0 * fraction() - 1.0) * halfOpening;
+        const double lean = 2.0 * units::PI * fraction();  // which way the orbit is tipped
+        const double phase = 2.0 * units::PI * fraction();  // where on it the cloud starts
+        // The orbit's axis is the disk's tipped by tilt toward lean. u lies in the orbit and in the
+        // plane of the two axes, and w = n x u, so the cloud goes round the same way as the disk
+        const Vector3D leanDir = across * std::cos(lean) + across2 * std::sin(lean);
+        const Vector3D n = axis * std::cos(tilt) + leanDir * std::sin(tilt);
+        const Vector3D u = leanDir * std::cos(tilt) - axis * std::sin(tilt);
+        const Vector3D w = n.cross(u);
+        const Vector3D position = (u * std::cos(phase) + w * std::sin(phase)) * r;
+        const Vector3D velocity = (u * -std::sin(phase) + w * std::cos(phase)) * std::sqrt(mu / r);
+        // Glowing hydrogen's color. GRAVITY saw these clouds in Paschen-alpha, in the infrared
+        s.bodies.emplace_back("", "Broad-line region gas cloud", 0.0, 0.0, Rgb{255, 118, 150}, position, velocity);
+    }
+    return s;
+}
+
 Scenario emptySpace() {
     Scenario s;
     s.step = 0.1;
@@ -301,6 +364,7 @@ Scenario makeScenario(Preset preset, const SolarSnapshot* snapshot, double relat
     case Preset::AlphaCentauri: return alphaCentauri();
     case Preset::GalacticCenter: return sgrAStars();
     case Preset::NeutronStarMerger: return neutronStarMerger(relativity);
+    case Preset::Quasar: return quasar3C273();
     case Preset::Empty: return emptySpace();
     }
     return emptySpace();

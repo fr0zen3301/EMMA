@@ -6,6 +6,7 @@
 #include "emma/BlackHole.hpp"
 #include "emma/Galaxy.hpp"
 #include "emma/NeutronStar.hpp"
+#include "emma/Quasar.hpp"
 #include "emma/Spin.hpp"
 #include <algorithm>
 #include <cctype>
@@ -61,6 +62,10 @@ constexpr double CAP_RADIUS = 15.0 * units::DEG;     // a hot cap's angular radi
 constexpr double FIELD_LINE_FEET[4] = {25.0, 35.0, 45.0, 60.0};
 constexpr double BEAM_HALF_WIDTH = 1.5 * units::DEG;  // the beams are 3 degrees across
 constexpr double BEAM_RADII = 20.0;                   // and this many star radii long
+
+// A quasar's jet is drawn this far out from the hole, in Rs. A drawing choice: the real jet runs on
+// much farther
+constexpr double JET_LENGTH_RS = 60.0;
 
 // Real surfaces
 constexpr double SURFACE_FROM_PX = 3.0;    // show the real surface once a body is this many px
@@ -876,7 +881,7 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
     // Neutron stars move on their own, so for them only the camera's own settings do, and their
     // motion below asks for a new picture without dropping to half resolution
     const Vector3D axis = holeAxis.normalized();
-    const std::array<double, 21> key = {star ? 0.0 : eye.x / distanceRs,
+    const std::array<double, 23> key = {star ? 0.0 : eye.x / distanceRs,
                                         star ? 0.0 : eye.y / distanceRs,
                                         star ? 0.0 : eye.z / distanceRs,
                                         std::log(star ? stars->viewDistance : distanceRs),
@@ -896,7 +901,9 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
                                         axis.y,
                                         axis.z,
                                         star ? star->surface : 0.0,
-                                        static_cast<double>(skyBrightness)};
+                                        static_cast<double>(skyBrightness),
+                                        look.jetLorentz,
+                                        look.jetIndex};
     bool changed = !tracedOnce;
     for (std::size_t i = 0; i < key.size() && !changed; ++i) changed = std::abs(key[i] - traceKey[i]) > 1e-9;
     if (changed) {
@@ -964,6 +971,7 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
         // a second star, far enough out to take it in
         double escape = std::max(1.1 * distanceRs, 40.0);
         if (star && stars->fieldLines) escape = std::max(escape, 1.05 * BEAM_RADII * star->surface);
+        if (look.jetLorentz > 0.0) escape = std::max(escape, 1.05 * JET_LENGTH_RS);  // the whole jet
         if (second) {
             const double reach = second->center.magnitude();
             escape = std::max(escape, 1.5 * reach + 2.0 * second->surface);
@@ -1006,6 +1014,9 @@ bool Renderer::traceBlackHole(sf::RenderTarget& target, const Camera& camera, co
         }
         s.setUniform("uShells", sf::Glsl::Vec4(shells[0], shells[1], shells[2], shells[3]));
         s.setUniform("uBeam", sf::Glsl::Vec2(static_cast<float>(BEAM_HALF_WIDTH), static_cast<float>(BEAM_RADII)));
+        s.setUniform("uJetBeta", look.jetLorentz > 1.0 ? static_cast<float>(quasar::speedFromLorentz(look.jetLorentz)) : 0.f);
+        s.setUniform("uJetIndex", static_cast<float>(look.jetIndex));
+        s.setUniform("uJetLength", static_cast<float>(JET_LENGTH_RS));
 
         // One rectangle over the whole picture; the shader colors every pixel
         sf::VertexArray quad(sf::PrimitiveType::TriangleStrip, 4);
