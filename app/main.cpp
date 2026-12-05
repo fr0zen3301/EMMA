@@ -53,6 +53,9 @@ constexpr double HOLE_VIEW_TILT = 7.0;       // degrees above the disk that "Go 
 // shadow is about 15 degrees across, a third of the view, with the disk filling the frame round it.
 // The jet's near part passes beside the camera and the rest is behind it
 constexpr double QUASAR_VIEW_DISTANCE = 20.0;
+// How far 3C 273's jet is drawn as a beam when the hole isn't ray traced, in parsecs. A drawing choice: from
+// the scene's starting view, 0.5 pc stays in front of the eye. The real jet runs on for more than 100 kpc
+constexpr double JET_BEAM_PC = 0.5;
 constexpr float DOUBLE_CLICK_SECONDS = 0.4f; // longest gap between the two clicks of a double-click
 constexpr float GLIDE_SECONDS = 0.4f;        // how long the camera takes to glide to a body
 // The closest the camera gets to a body, in its radii. From 1 / sin(22.5 degrees) = 2.61 radii the
@@ -265,10 +268,15 @@ int main(int argc, char** argv) {
             // How far, and how bright for its mass
             const double suns = quasar::L5100_W / quasar::SOLAR_LUMINOSITY_W;
             const double share = quasar::L5100_W / quasar::eddingtonLuminosityW(quasar::MASS);
+            // How fast it drifts on our sky, as the Sun is pulled toward the Galactic center (Galactic +x)
+            const double rate = quasar::driftRate(galaxy::sunAccelerationSI());
+            const double drifting =
+                quasar::drift(Vector3D(rate, 0.0, 0.0), galaxy::skyDirection(quasar::RA_DEG, quasar::DEC_DEG)).magnitude();
             std::snprintf(line, sizeof(line),
                           "Distance: %.0f Mpc, redshift %.3f\nIts light at 5100 angstroms alone: %.1f trillion Suns,\n"
-                          "%.0f%% of its Eddington limit",
-                          quasar::DISTANCE_PC / 1e6, quasar::REDSHIFT, suns / 1e12, 100.0 * share);
+                          "%.0f%% of its Eddington limit\nSeen from the Sun it drifts %.1f microarcseconds a year\n"
+                          "toward Sagittarius, from the Sun's orbit round the Galaxy",
+                          quasar::DISTANCE_PC / 1e6, quasar::REDSHIFT, suns / 1e12, 100.0 * share, drifting);
             return line;
         }
         if (shot.hole.body < 0) {
@@ -843,6 +851,16 @@ int main(int argc, char** argv) {
                             sim.hasCalendar() ? sim.epoch() + sim.time() : units::J2000_JD,
                             tracedStar >= 0 ? tracedStar : hiddenBody, companionStar);
         renderer.drawFlashes(window, camera, frame, sim.flashes);
+        // 3C 273's light and its jet as a beam, whenever the hole isn't ray traced up close
+        if (sim.preset() == Preset::Quasar)
+            for (const Renderer::BlackHoleShot& h : holes)
+                if (h.hole.name == quasar::NAME && !h.rayTraced) {
+                    if (state.jet)
+                        renderer.drawJetBeam(window, camera, h.hole.center,
+                                             frame.fromGalactic(h.hole.axis).normalized(), quasar::JET_LORENTZ,
+                                             quasar::JET_SPECTRAL_INDEX, JET_BEAM_PC * units::AU_PER_PARSEC);
+                    renderer.drawQuasarGlow(window, camera, h.hole.center);
+                }
         if (frame.galactic && frame.velocity.lengthSquared() > 0.0) {
             // An arrow showing which way the solar system is heading
             const Vector3D from = frame.place(Vector3D());

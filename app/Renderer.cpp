@@ -67,6 +67,21 @@ constexpr double BEAM_RADII = 20.0;                   // and this many star radi
 // A quasar's jet is drawn this far out from the hole, in Rs. A drawing choice: the real jet runs on
 // much farther
 constexpr double JET_LENGTH_RS = 60.0;
+// The jet as a beam from farther out: how many factors of ten its brightness covers on screen, from the
+// brightest a jet can look (head-on) down to nothing. A drawing choice, like the spinning hole's disk
+constexpr double JET_BEAM_DECADES = 6.0;
+const sf::Color JET_BEAM_COLOR(140, 178, 255);  // bluish, like the shader's JET_COLOR and 3C 273's optical jet
+// The beam is a cone: how fast it widens, as the tangent of its half-angle, for the glow and the core.
+// Drawing choices, wider than the real jet so it reads as a beam; widths are real lengths, so the end
+// coming toward you looks wider
+constexpr double JET_BEAM_GLOW_SPREAD = 0.035;  // about 2 degrees
+constexpr double JET_BEAM_CORE_SPREAD = 0.009;  // about 0.5 degrees
+constexpr float JET_BEAM_GLOW_MIN_PX = 8.f;      // at the hole, where the cone has no width yet
+constexpr float JET_BEAM_CORE_MIN_PX = 2.5f;
+constexpr int JET_BEAM_PIECES = 32;              // straight pieces per side, so the width follows perspective
+// The quasar's own light round the hole when it isn't ray traced, in px: the disk outshines everything there
+constexpr float QUASAR_GLOW_CORE_PX = 9.f;
+constexpr float QUASAR_GLOW_HALO_PX = 34.f;
 
 // A spinning hole's disk reaches out to here, in GM/c^2: the shader's KERR_DISK_OUT
 constexpr double KERR_DISK_OUT = 28.0;
@@ -807,6 +822,80 @@ Renderer::BlackHoleShot Renderer::drawBlackHole(sf::RenderTarget& target, const 
         drawFlatBlackHole(target, p, r, axis.dot(camera.rightAxis()), axis.dot(camera.upAxis()));
     }
     return shot;
+}
+
+void Renderer::drawJetBeam(sf::RenderTarget& target, const Camera& camera, const Vector3D& center,
+                           const Vector3D& axis, double lorentz, double index, double lengthAU) const {
+    const Vector3D eye = camera.target + camera.eyeOffset();
+    const Vector3D toEye = (eye - center).normalized();
+    // The brightest a side can look is head-on. Each side is measured against that, on a log curve
+    const double peak = std::pow(quasar::dopplerFactor(lorentz, 0.0), 2.0 + index);
+    for (const double side : {1.0, -1.0}) {
+        const Vector3D along = axis * side;
+        const double angle = std::acos(std::clamp(along.dot(toEye), -1.0, 1.0));
+        const double boost = std::pow(quasar::dopplerFactor(lorentz, angle), 2.0 + index);
+        const double level = std::clamp(1.0 + std::log10(boost / peak) / JET_BEAM_DECADES, 0.0, 1.0);
+        if (level <= 0.0) continue;
+
+        // From the hole out, cut where it passes behind the eye. fromAU and toAU say how far along the
+        // jet the part left over starts and ends
+        const Vector3D full0 = camera.toCamera(center), full1 = camera.toCamera(center + along * lengthAU);
+        Vector3D start = full0, end = full1;
+        if (!camera.clip(start, end)) continue;
+        const double fromAU = (start - full0).magnitude(), toAU = (end - full0).magnitude();
+        const float widest = 0.5f * camera.viewport.size.y;
+
+        // A wide faint glow and a narrow bright core, each a cone in pieces, fading out toward the far end.
+        // Light adds up
+        auto band = [&](double spread, float minPx, double alpha) {
+            sf::VertexArray strip(sf::PrimitiveType::TriangleStrip);
+            for (int i = 0; i <= JET_BEAM_PIECES; ++i) {
+                const double t = static_cast<double>(i) / JET_BEAM_PIECES;
+                const double s = fromAU + (toAU - fromAU) * t;  // AU along the jet
+                const Vector3D c = start + (end - start) * t;
+                const sf::Vector2f p = camera.project(c);
+                // Which way is across the beam on screen here: square to the next piece, or the last one
+                const double tn = static_cast<double>(i < JET_BEAM_PIECES ? i + 1 : i - 1) / JET_BEAM_PIECES;
+                sf::Vector2f d = camera.project(start + (end - start) * tn) - p;
+                if (i == JET_BEAM_PIECES) d = -d;
+                const float dl = std::sqrt(d.x * d.x + d.y * d.y);
+                if (dl < 1e-3f) continue;
+                const sf::Vector2f n(-d.y / dl, d.x / dl);
+                const float half = std::clamp(static_cast<float>(spread * s * camera.focal() / c.z), minPx, widest);
+                const sf::Color color(JET_BEAM_COLOR.r, JET_BEAM_COLOR.g, JET_BEAM_COLOR.b,
+                                      static_cast<std::uint8_t>(std::clamp(alpha * level * (1.0 - s / lengthAU),
+                                                                           0.0, 255.0)));
+                strip.append(sf::Vertex{p + n * half, color});
+                strip.append(sf::Vertex{p - n * half, color});
+            }
+            sf::RenderStates states;
+            states.blendMode = sf::BlendAdd;
+            target.draw(strip, states);
+        };
+        band(JET_BEAM_GLOW_SPREAD, JET_BEAM_GLOW_MIN_PX, 60.0);
+        band(JET_BEAM_CORE_SPREAD, JET_BEAM_CORE_MIN_PX, 230.0);
+    }
+}
+
+void Renderer::drawQuasarGlow(sf::RenderTarget& target, const Camera& camera, const Vector3D& center) const {
+    const std::optional<sf::Vector2f> p = camera.toScreen(center);
+    if (!p) return;
+    // A soft round light: bright in the middle, nothing at the rim. Light adds up
+    auto spot = [&](float radius, sf::Color middle) {
+        constexpr int SIDES = 40;
+        sf::VertexArray fan(sf::PrimitiveType::TriangleFan, SIDES + 2);
+        fan[0] = sf::Vertex{*p, middle};
+        const sf::Color rim(middle.r, middle.g, middle.b, 0);
+        for (int i = 0; i <= SIDES; ++i) {
+            const float a = 2.f * static_cast<float>(units::PI) * static_cast<float>(i) / SIDES;
+            fan[i + 1] = sf::Vertex{*p + sf::Vector2f(std::cos(a), std::sin(a)) * radius, rim};
+        }
+        sf::RenderStates states;
+        states.blendMode = sf::BlendAdd;
+        target.draw(fan, states);
+    };
+    spot(QUASAR_GLOW_HALO_PX, sf::Color(150, 185, 255, 70));
+    spot(QUASAR_GLOW_CORE_PX, sf::Color(235, 242, 255, 230));
 }
 
 // ---------------------------------------------------------------------------- Neutron stars

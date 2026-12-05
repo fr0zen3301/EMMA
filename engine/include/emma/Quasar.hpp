@@ -1,5 +1,6 @@
 #pragma once
 #include "emma/Constants.hpp"
+#include "emma/Vector3D.hpp"
 #include <cmath>
 
 // Quasars: supermassive black holes swallowing gas fast enough to outshine their galaxies, some
@@ -85,5 +86,38 @@ inline double jetToCounterjet(double gamma, double angle, double alpha) {
 inline double eddingtonLuminosityW(double massSolar) {
     return 4.0 * units::PI * GM_SUN_SI * massSolar * PROTON_MASS_KG * SPEED_OF_LIGHT_SI / THOMSON_CROSS_SECTION_M2;
 }
+
+// ---------------------------------------------------------------------------- The drift of quasars
+// An observer whose velocity changes sees the aberration of every distant source change with it, so the
+// sources seem to move across the sky, all toward the direction of the acceleration. For the Sun, pulled
+// round the Galaxy, that's toward the Galactic center. Theory in docs/quasar-drift.md
+
+constexpr double MICROARCSECOND = units::PI / (180.0 * 3600.0 * 1e6);           // radians
+constexpr double SECONDS_PER_YEAR = units::SECONDS_PER_DAY * units::DAYS_PER_YEAR;  // Julian
+
+// The fastest any source drifts for an observer accelerating at accelerationSI (m/s^2), in microarcseconds a
+// year: a / c, turned from radians a second. 1 microarcsecond a year is 4.60566e-11 m/s^2
+inline double driftRate(double accelerationSI) {
+    return accelerationSI / SPEED_OF_LIGHT_SI * SECONDS_PER_YEAR / MICROARCSECOND;
+}
+
+// How a source in direction u (unit length) drifts when the observer accelerates along g, with g as long as
+// the fastest drift: g - (g . u) u. It lies across the line of sight and leans toward g. It's 0 for a source
+// straight along g or straight opposite, and |g| for one at 90 degrees
+inline Vector3D drift(const Vector3D& g, const Vector3D& u) {
+    return g - u * g.dot(u);
+}
+
+// What Gaia measured from its quasars, in microarcseconds a year. Gaia DR4, from 2,827,696 quasars: 5.83 +- 0.14,
+// an acceleration of (2.69 +- 0.06) x 10^-10 m/s^2 toward right ascension 268.5 +- 2.3 and declination
+// -32.2 +- 1.6 degrees (Gaia Collaboration, Klioner et al. 2026, arXiv 2612.06165). Gaia EDR3: 5.05 +- 0.35
+// (Gaia Collaboration, Klioner et al. 2021, A&A 649, A9)
+constexpr double DR4_DRIFT = 5.83;
+constexpr double DR4_DRIFT_ERROR = 0.14;
+constexpr double DR4_ACCELERATION = 2.69e-10;  // m/s^2
+constexpr double DR4_APEX_RA_DEG = 268.5;
+constexpr double DR4_APEX_DEC_DEG = -32.2;
+constexpr double EDR3_DRIFT = 5.05;
+constexpr double EDR3_DRIFT_ERROR = 0.35;
 
 }

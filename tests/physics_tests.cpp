@@ -1279,6 +1279,63 @@ void testEddingtonLuminosity() {
           share);
 }
 
+void testQuasarDrift() {
+    // A drift of 1 microarcsecond a year is an acceleration of 4.60566e-11 m/s^2 (Gaia Collaboration, Klioner
+    // et al. 2021)
+    const double unit = quasar::driftRate(4.60566e-11);
+    CHECK(std::abs(unit - 1.0) < 1e-5, "4.60566e-11 m/s^2 drifts %.7f microarcseconds a year, expected 1", unit);
+
+    // EMMA's Sun: 247 km/s round a circle of 8.15 kpc, v^2 / R0 = 2.426e-10 m/s^2, 5.267 a year
+    const double a = galaxy::sunAccelerationSI();
+    const double rate = quasar::driftRate(a);
+    std::printf("  EMMA's Sun accelerates at %.4e m/s^2: quasars drift up to %.3f microarcseconds a year\n", a, rate);
+    CHECK(relative(a, 2.42597e-10) < 1e-4, "the Sun accelerates at %.5e m/s^2, expected 2.42597e-10", a);
+    CHECK(std::abs(rate - 5.267) < 0.005, "the drift is %.4f microarcseconds a year, expected 5.267", rate);
+
+    // Gaia DR4's acceleration and drift are the same number in two units
+    const double dr4 = quasar::driftRate(quasar::DR4_ACCELERATION);
+    CHECK(relative(dr4, quasar::DR4_DRIFT) < 0.01, "DR4's acceleration gives %.3f, its drift is %.2f", dr4,
+          quasar::DR4_DRIFT);
+
+    // The pattern: nothing straight toward the Galactic center or straight away, the most at 90 degrees
+    const Vector3D g(rate, 0.0, 0.0);
+    CHECK(quasar::drift(g, Vector3D(1.0, 0.0, 0.0)).magnitude() < 1e-12 &&
+              quasar::drift(g, Vector3D(-1.0, 0.0, 0.0)).magnitude() < 1e-12,
+          "a source toward the Galactic center or straight away from it drifts");
+    CHECK(relative(quasar::drift(g, Vector3D(0.0, 0.0, 1.0)).magnitude(), rate) < 1e-12,
+          "the north Galactic pole doesn't drift at the full rate");
+    // Everywhere else: across the line of sight, leaning toward the center, rate x sin(angle from the center)
+    double worst = 0.0;
+    for (int i = 0; i < 200; ++i) {
+        const double z = 1.0 - 2.0 * (i + 0.5) / 200.0, phi = 2.399963 * i;
+        const double across = std::sqrt(1.0 - z * z);
+        const Vector3D u(across * std::cos(phi), across * std::sin(phi), z);
+        const Vector3D d = quasar::drift(g, u);
+        worst = std::max({worst, std::abs(d.dot(u)) / rate,
+                          std::abs(d.magnitude() - rate * std::sqrt(1.0 - u.x * u.x)) / rate});
+        CHECK(d.dot(g) >= 0.0, "a source at %.3f, %.3f, %.3f drifts away from the Galactic center", u.x, u.y, u.z);
+    }
+    CHECK(worst < 1e-12, "the drift is off the pattern by %.2e of the rate", worst);
+
+    // 3C 273, 81.5 degrees from the Galactic center
+    const Vector3D q = galaxy::skyDirection(quasar::RA_DEG, quasar::DEC_DEG);
+    const double q273 = quasar::drift(g, q).magnitude();
+    std::printf("  3C 273, %.2f degrees from the Galactic center, drifts %.3f microarcseconds a year\n",
+                std::acos(q.x) / units::DEG, q273);
+    CHECK(std::abs(q273 - 5.21) < 0.01, "3C 273 drifts %.4f microarcseconds a year, expected 5.21", q273);
+
+    // Gaia DR4's direction is a few degrees from the Galactic center
+    const Vector3D apex = galaxy::skyDirection(quasar::DR4_APEX_RA_DEG, quasar::DR4_APEX_DEC_DEG);
+    const double off = std::acos(std::clamp(apex.x, -1.0, 1.0)) / units::DEG;
+    std::printf("  Gaia DR4's acceleration points %.2f degrees from the Galactic center\n", off);
+    CHECK(off < 6.0, "Gaia DR4's direction is %.2f degrees from the Galactic center", off);
+
+    // EMMA against what Gaia measured. Printed, not checked: they differ, and docs/quasar-drift.md says why
+    std::printf("  EMMA %.2f; Gaia EDR3 %.2f +- %.2f (%.1f sigma); Gaia DR4 %.2f +- %.2f (%.1f sigma)\n", rate,
+                quasar::EDR3_DRIFT, quasar::EDR3_DRIFT_ERROR, (quasar::EDR3_DRIFT - rate) / quasar::EDR3_DRIFT_ERROR,
+                quasar::DR4_DRIFT, quasar::DR4_DRIFT_ERROR, (quasar::DR4_DRIFT - rate) / quasar::DR4_DRIFT_ERROR);
+}
+
 void testQuasar3C273() {
     Simulation sim;
     sim.load(Preset::Quasar);
@@ -1673,6 +1730,7 @@ const Test TESTS[] = {
     {"quasar_beaming", testQuasarBeaming},
     {"eddington_luminosity", testEddingtonLuminosity},
     {"quasar_3c273", testQuasar3C273},
+    {"quasar_drift", testQuasarDrift},
     {"kerr_orbits", testKerrOrbits},
     {"millers_planet", testMillersPlanet},
     {"kerr_light", testKerrLight},

@@ -50,6 +50,15 @@ constexpr double W_SUN_KMS = 7.25;          // and toward the north Galactic pol
 
 constexpr double R0_AU = R0_KPC * 1000.0 * units::AU_PER_PARSEC;  // about 1.68 billion AU
 
+// The Sun's acceleration round the Galactic center, in m/s^2: the pull that bends its path into the circle
+// sunDisplacement draws, v^2 / R0, pointing at the Galactic center (Galactic +x at time 0). 2.426e-10 with
+// Reid et al.'s 247 km/s and 8.15 kpc
+inline double sunAccelerationSI() {
+    const double v = ORBIT_SPEED_KMS * 1e3;                // m/s
+    const double r0 = R0_AU * units::KM_PER_AU * 1e3;      // m
+    return v * v / r0;
+}
+
 constexpr double SGR_A_MASS = 4.3e6;  // Msun, the black hole at the Galactic center (GRAVITY Collaboration)
 
 // Where Sgr A* is, relative to the Sun's starting point, in Galactic coordinates

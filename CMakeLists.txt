@@ -116,7 +116,7 @@ foreach(test calendar horizons_parse horizons_reply j2000_start earth_year conse
              neutron_star_grows neutron_star_collapse neutron_star_apparent_radius mercury_precession
              s2_precession pair_softening circular_pair peters_inspiral gw170817_band neutron_star_field_lines
              neutron_star_merger sky_direction neutron_star_tides sky_elsewhere quasar_beaming
-             eddington_luminosity quasar_3c273 kerr_orbits millers_planet kerr_light kerr_disk kerr_spin_cap)
+             eddington_luminosity quasar_3c273 quasar_drift kerr_orbits millers_planet kerr_light kerr_disk kerr_spin_cap)
     add_test(NAME ${test} COMMAND physics_tests ${test})
 endforeach()
 

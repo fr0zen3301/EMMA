@@ -605,7 +605,8 @@ void drawSidebar(UiState& st, emma::Clock& clock, const Stats& stats, Preset pre
         break;
     case Preset::Quasar:
         hint("The first quasar found: a black hole of 260 million Suns, 550 Mpc away, and the gas clouds GRAVITY "
-             "saw orbiting it. Go to it from the Black holes tab to see its disk and jet.");
+             "saw orbiting it. Its jet is the beam coming toward us; turn the view and it fades. Go to it from the "
+             "Black holes tab to see its disk up close.");
         break;
     case Preset::Gargantua:
         hint("Kip Thorne's Gargantua from Interstellar: 100 million Suns, spinning almost as fast as a black hole "

@@ -125,6 +125,14 @@ public:
                                 const BlackHoleLook& look, const BlackHoleSight& hole, bool mayTrace);
     // How big a hole's shadow looks on screen, in pixels
     static double shadowPixels(const Camera& camera, const emma::Vector3D& center, double mass);
+    // A quasar's jet seen from outside the ray tracer's range: a beam each way along axis (scene coordinates,
+    // unit length), lengthAU long, moving with Lorentz factor lorentz. Each side is as bright as its Doppler
+    // factor to the power 2 + index makes it, on a logarithmic curve, so the side coming toward you shows and
+    // the other doesn't
+    void drawJetBeam(sf::RenderTarget& target, const Camera& camera, const emma::Vector3D& center,
+                     const emma::Vector3D& axis, double lorentz, double index, double lengthAU) const;
+    // A quasar's own light round the hole, a soft glow a few pixels wide, for when it isn't ray traced
+    void drawQuasarGlow(sf::RenderTarget& target, const Camera& camera, const emma::Vector3D& center) const;
 
     // Ray traces a neutron star over the whole view, with its companion if it has one, when the
     // first looks big enough. False if it doesn't, or ray tracing isn't available: then both
