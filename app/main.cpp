@@ -61,6 +61,15 @@ constexpr double JET_BEAM_PC = 0.5;
 // within this many parsecs of it, about 2,000 AU: there Alpha Centauri, the nearest named star at
 // 1.34 pc, has moved under half a degree on the sky
 constexpr double SKY_NAMES_REACH_PC = 0.01;
+// The galaxy view draws the Sun's whole orbit round Sgr A* once the camera is farther out than this share
+// of the orbit's radius (about 400 pc); closer in, the straight arrow the way the Sun is heading
+constexpr double SUN_ORBIT_FROM = 0.05;
+constexpr int SUN_ORBIT_PIECES = 180;     // straight pieces the circle is drawn in
+constexpr double SUN_ARROW_RADIANS = 0.12;  // the arrow on the orbit, from the Sun this far round it
+// In the galaxy view the grid fades out as the camera pulls back from these shares of the Sun's orbital
+// radius to these, so it doesn't lie over the Milky Way: fully drawn at about 400 pc, gone by 1.6 kpc
+constexpr double GRID_FADE_FROM = 0.05;
+constexpr double GRID_FADE_TO = 0.2;
 constexpr float DOUBLE_CLICK_SECONDS = 0.4f; // longest gap between the two clicks of a double-click
 constexpr float GLIDE_SECONDS = 0.4f;        // how long the camera takes to glide to a body
 // The closest the camera gets to a body, in its radii. From 1 / sin(22.5 degrees) = 2.61 radii the
@@ -833,6 +842,13 @@ int main(int argc, char** argv) {
         for (const Renderer::BlackHoleShot& h : holes)
             if (h.orbiterDrawn && h.hole.orbiter) hiddenBody = h.hole.orbiter->body;
         clockSlowdown = -1.0;
+        // In the galaxy view, zoomed out to the Milky Way, the grid fades so it doesn't lie over it
+        double gridOpacity = 1.0;
+        if (frame.galactic) {
+            const double orbit = (frame.place(Vector3D()) - frame.galacticCenter()).magnitude();
+            const double t = (camera.distance / orbit - GRID_FADE_FROM) / (GRID_FADE_TO - GRID_FADE_FROM);
+            gridOpacity = 1.0 - std::clamp(t, 0.0, 1.0);
+        }
         if (state.showGrid && state.bendGrid) {
             // The masses that bend the grid: the heaviest bodies, plus Sgr A* in the solar system
             std::vector<sheet::Mass> masses;
@@ -850,12 +866,12 @@ int main(int argc, char** argv) {
                 const Body& b = bodies[heaviest[k]];
                 masses.push_back(sheet::Mass{frame.place(b.position), b.mass, b.radius});
             }
-            renderer.drawGrid(window, camera, masses, static_cast<double>(state.gridDepth));
+            renderer.drawGrid(window, camera, masses, static_cast<double>(state.gridDepth), gridOpacity);
             // The readout counts the body the middle of the view is in, or nearest to, exactly
             clockSlowdown = masses.empty() ? -1.0 : sheet::clockSlowdownAt(masses, camera.target);
             clockInBody = sheet::insideBody(masses, camera.target);
         } else if (state.showGrid) {
-            renderer.drawGrid(window, camera);
+            renderer.drawGrid(window, camera, {}, 0.0, gridOpacity);
         }
         if (state.showTrails) renderer.drawTrails(window, camera, frame, sim.getBodies(), hiddenBody);
         // Surfaces turn with the date (year 2000 if there's no calendar)
@@ -874,11 +890,39 @@ int main(int argc, char** argv) {
                     renderer.drawQuasarGlow(window, camera, h.hole.center);
                 }
         if (frame.galactic && frame.velocity.lengthSquared() > 0.0) {
-            // An arrow showing which way the solar system is heading
-            const Vector3D from = frame.place(Vector3D());
-            const Vector3D to = from + frame.heading().normalized() * (0.6 * camera.distance);
-            renderer.drawRay(window, camera, from, to, sf::Color(217, 207, 255, 140));
-            ui::drawTag(camera, to, "Sun's direction of motion");
+            const sf::Color pathColor(217, 207, 255, 140);
+            const Vector3D sun = frame.place(Vector3D());
+            const Vector3D heading = frame.heading();
+            const Vector3D fromCenter = sun - frame.galacticCenter();
+            if (camera.distance < SUN_ORBIT_FROM * fromCenter.magnitude()) {
+                // Zoomed in, the Sun's path is straight for as far as the view reaches: an arrow the way it's heading
+                const Vector3D to = sun + heading.normalized() * (0.6 * camera.distance);
+                renderer.drawRay(window, camera, sun, to, pathColor);
+                ui::drawTag(camera, to, "Sun's direction of motion");
+            } else {
+                // Zoomed out, its whole orbit: the circle the galaxy view carries it along, round Sgr A*
+                // through the Sun, turning the way it moves, and a short arrow at the Sun the way it goes
+                const Vector3D axis = fromCenter.cross(heading).normalized();
+                const Vector3D ahead = axis.cross(fromCenter);  // as long as the radius, along the motion
+                const Vector3D center = frame.galacticCenter();
+                Vector3D prev = sun;
+                for (int k = 1; k <= SUN_ORBIT_PIECES; ++k) {
+                    const double a = 2.0 * units::PI * k / SUN_ORBIT_PIECES;
+                    const Vector3D point = center + fromCenter * std::cos(a) + ahead * std::sin(a);
+                    renderer.drawRay(window, camera, prev, point, pathColor);
+                    prev = point;
+                }
+                // Which way it goes: an arrow along the circle itself, from the Sun a little way round
+                const Vector3D tip = center + fromCenter * std::cos(SUN_ARROW_RADIANS) + ahead * std::sin(SUN_ARROW_RADIANS);
+                const std::optional<sf::Vector2f> from = camera.toScreen(sun), to = camera.toScreen(tip);
+                if (from && to) renderer.drawArrow(window, *from, *to, sf::Color(217, 207, 255, 220));
+                ui::drawTag(camera, tip, "Sun's direction of motion");
+                // One lap, at the galaxy view's speed and radius
+                const double lapYears = 2.0 * units::PI * fromCenter.magnitude() / heading.magnitude() / units::DAYS_PER_YEAR;
+                char lap[96];
+                std::snprintf(lap, sizeof lap, "Sun's orbit: %.0f million years a lap", lapYears / 1e6);
+                ui::drawTag(camera, center - fromCenter, lap);
+            }
         }
 
         // Preview of the next body: ghost, arrow and predicted path

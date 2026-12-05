@@ -3,11 +3,12 @@
 #include "emma/Galaxy.hpp"
 #include "emma/Vector3D.hpp"
 #include <cmath>
+#include <vector>
 
 // The Milky Way as smooth densities of stars, gas and dust, for painting the sky from anywhere in it.
 // Away from the Sun no measured 3D map of the Galaxy exists (dust hides the center and the far side),
 // so this is a published model, the same in every direction. Parsecs and solar masses throughout.
-// Theory: personal/galaxy-model-draft.md
+// See docs/galaxy-model.md
 namespace emma::galaxymodel {
 
 // ---------------------------------------------------------------------------- Where a point is
@@ -160,6 +161,54 @@ constexpr double SKY_OUTER_R_PC = 40000.0;
 constexpr double SKY_OUTER_Z_PC = 15000.0;
 constexpr double SKY_FAR_PC = 3e5;
 
+// ---------------------------------------------------------------------------- ESA's face-on picture
+
+// The disk's light and color seen from above come from ESA's January 2025 face-on impression of the
+// Milky Way, based on Gaia data (credit ESA/Gaia/DPAC, Stefan Payne-Wardenaar, CC BY-SA 3.0 IGO), in
+// textures/milky_way_face_on.jpg: its arms, bar, dust lanes and star clusters, which no model or
+// measurement gives. It's seen from the north Galactic pole with the center in the middle and the Sun
+// straight below it, and spans 39.8 kpc, read off ESA's labelled version's distance rings
+constexpr double FACE_PC_ACROSS = 39800.0;
+// The picture has no thickness, so its light is spread above and below the plane, as exp(-|z|/h) / 2h:
+// McMillan's thin disk's 300 pc, thickening toward the middle where the bulge puffs up, to 800 pc at
+// the center over about a kiloparsec. A drawing choice: the picture can't say how thick its parts are
+constexpr double FACE_DISK_ZD = 300.0;
+constexpr double FACE_BULGE_ZD = 500.0;
+constexpr double FACE_BULGE_RD = 1000.0;
+inline double faceScaleHeight(double R) { return FACE_DISK_ZD + FACE_BULGE_ZD * std::exp(-R / FACE_BULGE_RD); }
+// The picture's light is scaled so it adds up to McMillan's stars (Table 3: 5.43e10 Msun), the same units
+// as the model's, so the nuclear cluster, which is too small to show in it, keeps its share
+constexpr double FACE_TOTAL = 5.43e10;
+
+// A copy of the picture: size x size texels, linear R, G, B each, row 0 the picture's top (the side
+// away from the Sun), and how much light one unit of it is per pc^2
+struct FaceMap {
+    int size = 0;
+    std::vector<float> light;
+    double perUnit = 0.0;
+};
+
+// Sets perUnit so the whole picture adds up to FACE_TOTAL
+inline void normalizeFace(FaceMap& face) {
+    double sum = 0.0;
+    for (std::size_t k = 0; k + 2 < face.light.size(); k += 3)
+        sum += (face.light[k] + face.light[k + 1] + face.light[k + 2]) / 3.0;
+    const double texel = FACE_PC_ACROSS / face.size;
+    face.perUnit = sum > 0.0 ? FACE_TOTAL / (sum * texel * texel) : 0.0;
+}
+
+// The picture's light per pc^2 at a point of the plane, from the center (Galactic, pc), in out[3]; zero
+// off the picture. Up the picture is toward the center from the Sun, Galactic +x; left is +y, the way
+// the Sun moves
+inline void faceAt(const FaceMap& face, double x, double y, double out[3]) {
+    out[0] = out[1] = out[2] = 0.0;
+    const double u = 0.5 - y / FACE_PC_ACROSS, v = 0.5 - x / FACE_PC_ACROSS;
+    if (face.size <= 0 || u < 0.0 || u >= 1.0 || v < 0.0 || v >= 1.0) return;
+    const std::size_t i = static_cast<std::size_t>(u * face.size), j = static_cast<std::size_t>(v * face.size);
+    const float* p = &face.light[(j * static_cast<std::size_t>(face.size) + i) * 3];
+    for (int c = 0; c < 3; ++c) out[c] = p[c] * face.perUnit;
+}
+
 struct SkyLight {
     double r = 0.0, g = 0.0, b = 0.0;  // the stars' mass along the line, Msun/pc^2, as light, dimmed by dust
     double extinction = 0.0;           // the dust's whole A_V along the line, magnitudes
@@ -168,8 +217,10 @@ struct SkyLight {
 
 // The light reaching an observer at observerPc from the direction dir (unit length), with the Galactic
 // center at centerPc, all Galactic and in parsecs from the Sun. Each step adds its stars' mass, as light
-// in each part's color, dimmed in each color by the dust between it and the observer
-inline SkyLight skyLight(const Vector3D& observerPc, const Vector3D& dir, const Vector3D& centerPc) {
+// in each part's color, dimmed in each color by the dust between it and the observer. With face, the
+// bulge and disks' light comes from ESA's picture instead, spread above and below the plane
+inline SkyLight skyLight(const Vector3D& observerPc, const Vector3D& dir, const Vector3D& centerPc,
+                         const FaceMap* face = nullptr) {
     SkyLight out;
     Vector3D q = observerPc - centerPc;  // where the line has got to, from the center
     double s = 0.0, tau = 0.0;
@@ -188,11 +239,19 @@ inline SkyLight skyLight(const Vector3D& observerPc, const Vector3D& dir, const 
         const Place p{std::sqrt(mid.x * mid.x + mid.y * mid.y), mid.z};
         const Stars st = starsAt(p);
         const double dust = extinctionPerPc(p) * ds;
-        const double old = (st.bulge + st.thick + st.nsc) * ds, young = st.thin * ds;
         const double seen = tau + 0.5 * dust;  // this step's own dust dims half of it, on average
+        double emitted[3];
+        if (face) {
+            faceAt(*face, mid.x, mid.y, emitted);
+            const double h = faceScaleHeight(p.R);
+            const double spread = std::exp(-std::abs(p.z) / h) / (2.0 * h);
+            for (int c = 0; c < 3; ++c) emitted[c] = (emitted[c] * spread + st.nsc * OLD_COLOR[c]) * ds;
+        } else {
+            const double old = (st.bulge + st.thick + st.nsc) * ds, young = st.thin * ds;
+            for (int c = 0; c < 3; ++c) emitted[c] = old * OLD_COLOR[c] + young * DISK_COLOR[c];
+        }
         double* channel[3] = {&out.r, &out.g, &out.b};
-        for (int c = 0; c < 3; ++c)
-            *channel[c] += (old * OLD_COLOR[c] + young * DISK_COLOR[c]) * std::pow(10.0, -0.4 * seen * EXTINCTION_RGB[c]);
+        for (int c = 0; c < 3; ++c) *channel[c] += emitted[c] * std::pow(10.0, -0.4 * seen * EXTINCTION_RGB[c]);
         tau += dust;
         q = q + dir * ds;
         s += ds;

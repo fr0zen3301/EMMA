@@ -1995,6 +1995,49 @@ void testGalaxySkyLight() {
           dimmest / brightest);
 }
 
+void testGalaxyFaceMap() {
+    using namespace galaxymodel;
+    // A 2 x 2 picture lit only in its bottom-left texel: the quarter toward the Sun (below the center) and
+    // toward Galactic longitude 90 (left). A point there reads it; the other quarters don't
+    FaceMap face;
+    face.size = 2;
+    face.light.assign(12, 0.f);
+    for (int c = 0; c < 3; ++c) face.light[static_cast<std::size_t>((1 * 2 + 0) * 3 + c)] = 1.f;  // row 1, column 0
+    normalizeFace(face);
+    double at[3];
+    faceAt(face, -5000.0, 5000.0, at);
+    CHECK(at[0] > 0.0, "toward the Sun and l = 90 the picture is dark");
+    for (const auto& [x, y] : {std::pair{5000.0, 5000.0}, std::pair{-5000.0, -5000.0}, std::pair{5000.0, -5000.0}}) {
+        faceAt(face, x, y, at);
+        CHECK(at[0] == 0.0, "the picture is lit at (%.0f, %.0f) pc", x, y);
+    }
+    faceAt(face, 0.0, 0.6 * FACE_PC_ACROSS, at);
+    CHECK(at[0] == 0.0, "the picture reaches past its edge");
+
+    // Its light adds up to McMillan's stars: one texel a quarter of the picture's area
+    const double area = FACE_PC_ACROSS * FACE_PC_ACROSS / 4.0;
+    faceAt(face, -5000.0, 5000.0, at);
+    CHECK(relative(at[0] * area, FACE_TOTAL) < 1e-12, "the picture adds up to %.4e Msun", at[0] * area);
+
+    // The Sun's spot: R0 straight below the middle, at v = 0.5 + R0 / span, about 0.705
+    const double v = 0.5 + galaxy::R0_KPC * 1000.0 / FACE_PC_ACROSS;
+    std::printf("  the Sun sits at %.4f of the picture's height\n", v);
+    CHECK(std::abs(v - 0.7048) < 0.002, "the Sun sits at %.4f of the picture's height, not 0.7048", v);
+
+    // With a picture of even light, the light seen from the Sun is the same either side of the center
+    FaceMap even;
+    even.size = 64;
+    even.light.assign(64 * 64 * 3, 1.f);
+    normalizeFace(even);
+    const Vector3D center = defaultCenterPc();
+    for (const double l : {30.0, 90.0, 150.0}) {
+        const double a = l * units::DEG;
+        const double plus = skyLight(Vector3D(), Vector3D(std::cos(a), std::sin(a), 0.0), center, &even).mean();
+        const double minus = skyLight(Vector3D(), Vector3D(std::cos(a), -std::sin(a), 0.0), center, &even).mean();
+        CHECK(relative(plus, minus) < 1e-6, "an even picture looks different at l = %.0f and -%.0f", l, l);
+    }
+}
+
 struct Test {
     const char* name;
     void (*run)();
@@ -2059,6 +2102,7 @@ const Test TESTS[] = {
     {"galaxy_model_masses", testGalaxyModelMasses},
     {"galaxy_model_shape", testGalaxyModelShape},
     {"galaxy_sky_light", testGalaxySkyLight},
+    {"galaxy_face_map", testGalaxyFaceMap},
 };
 
 }

@@ -33,6 +33,9 @@ constexpr const char* SKY_FILE = "sky.jpg";              // the whole sky from t
 constexpr const char* FAR_SKY_FILE = "sky_far.jpg";      // the sky without the stars within 100 pc
 constexpr const char* NEAR_STARS_FILE = "near_stars.csv";  // those stars, painted back from where the camera is
 constexpr const char* STAR_LOOK_FILE = "star_look.csv";  // how the image drew stars of each magnitude
+constexpr const char* FACE_FILE = "milky_way_face_on.jpg";  // ESA's face-on Milky Way (GalaxyModel.hpp)
+constexpr int FACE_CPU_SIZE = 1024;       // texels across the CPU's copy: 39 pc each, plenty for calibrating
+constexpr float GALAXY_VIEW_SHRINK = 2.f;  // the Milky Way on the screen is drawn at this fraction, then stretched
 constexpr double STAR_SKIP_AU = 2000.0;   // a star closer than this to the camera is a body, or nearly
 constexpr double FAINTEST_STAR = 13.0;    // fainter stars aren't painted: the image's own limit
 constexpr double BAKE_SHIFT = 1e-3;       // paint again once the nearest star would move this many radians
@@ -235,6 +238,7 @@ bool Renderer::prepareSky() {
         modelSky.resize(sf::Vector2u(MODEL_W, MODEL_H))) {
         modelSky.setSmooth(true);
         modelSky.setRepeated(true);
+        faceReady = loadFace();
         calibrateModel(image);
         modelReady = galaxyScale > 0.0 && photoMean > 0.0;
     }
@@ -322,7 +326,9 @@ void Renderer::calibrateModel(const sf::Image& image) {
         for (int l = -180; l < 180; l += CALIBRATE_STEP_DEG) {
             const double lon = l * units::DEG, lat = b * units::DEG;
             const Vector3D dir(std::cos(lat) * std::cos(lon), std::cos(lat) * std::sin(lon), std::sin(lat));
-            const double model = galaxymodel::skyLight(Vector3D(), dir, galaxymodel::defaultCenterPc()).mean();
+            const double model =
+                galaxymodel::skyLight(Vector3D(), dir, galaxymodel::defaultCenterPc(), faceReady ? &faceMap : nullptr)
+                    .mean();
             if (model <= 0.0) continue;
             const int ci = static_cast<int>((lon / (2.0 * units::PI) + 0.5) * size.x);
             const int cj = static_cast<int>((0.5 - lat / units::PI) * size.y);
@@ -340,6 +346,50 @@ void Renderer::calibrateModel(const sf::Image& image) {
     if (ratios.empty()) return;
     std::nth_element(ratios.begin(), ratios.begin() + static_cast<std::ptrdiff_t>(ratios.size() / 2), ratios.end());
     galaxyScale = ratios[ratios.size() / 2];
+}
+
+bool Renderer::loadFace() {
+    const auto path = findTexture(FACE_FILE);
+    sf::Image image;
+    if (!path || !image.loadFromFile(*path)) return false;
+    while (image.getSize().x > sf::Texture::getMaximumSize()) image = halved(image);
+    const sf::Vector2u size = image.getSize();
+    if (size.x != size.y || size.x < static_cast<unsigned>(FACE_CPU_SIZE) || !faceTexture.loadFromImage(image))
+        return false;
+    faceTexture.setSmooth(true);  // no mipmaps: the shader reads it inside a loop, where they'd be undefined
+
+    // The CPU's copy: each texel the mean of a block of the picture's, in linear light
+    const std::uint8_t* px = image.getPixelsPtr();
+    const unsigned block = size.x / FACE_CPU_SIZE;
+    std::vector<double> toLight(256);
+    for (int v = 0; v < 256; ++v) toLight[static_cast<std::size_t>(v)] = std::pow(v / 255.0, GAMMA);
+    faceMap.size = FACE_CPU_SIZE;
+    faceMap.light.assign(static_cast<std::size_t>(FACE_CPU_SIZE) * FACE_CPU_SIZE * 3, 0.f);
+    for (unsigned j = 0; j < static_cast<unsigned>(FACE_CPU_SIZE); ++j)
+        for (unsigned i = 0; i < static_cast<unsigned>(FACE_CPU_SIZE); ++i)
+            for (unsigned c = 0; c < 3; ++c) {
+                double sum = 0.0;
+                for (unsigned dj = 0; dj < block; ++dj)
+                    for (unsigned di = 0; di < block; ++di)
+                        sum += toLight[px[((static_cast<std::size_t>(j) * block + dj) * size.x + i * block + di) * 4 + c]];
+                faceMap.light[(static_cast<std::size_t>(j) * FACE_CPU_SIZE + i) * 3 + c] =
+                    static_cast<float>(sum / (block * block));
+            }
+    galaxymodel::normalizeFace(faceMap);
+    return faceMap.perUnit > 0.0;
+}
+
+void Renderer::setGalaxyUniforms(const Vector3D& fromCenter) {
+    using namespace galaxymodel;
+    galaxyShader.setUniform("uFromCenter", glsl(fromCenter));
+    galaxyShader.setUniform("uScale", static_cast<float>(galaxyScale * modelExposure));
+    galaxyShader.setUniform("uNsc", sf::Glsl::Vec4(static_cast<float>(sersicRho0(NSC_MASS, NSC_RE, NSC_N, NSC_Q)),
+                                                    static_cast<float>(NSC_RE), static_cast<float>(sersicB(NSC_N)),
+                                                    static_cast<float>(sersicP(NSC_N))));
+    galaxyShader.setUniform("uDustPerGas", static_cast<float>(HYDROGEN_PER_CM3 * PARSEC_CM * AV_PER_HYDROGEN));
+    galaxyShader.setUniform("uFacePerUnit", static_cast<float>(faceReady ? faceMap.perUnit : 0.0));
+    galaxyShader.setUniform("uFaceAcross", static_cast<float>(FACE_PC_ACROSS));
+    if (faceReady) galaxyShader.setUniform("uFace", faceTexture);
 }
 
 bool Renderer::bakeModel(const Vector3D& observerPc, const Vector3D& centerPc) {
@@ -360,20 +410,17 @@ bool Renderer::bakeModel(const Vector3D& observerPc, const Vector3D& centerPc) {
     for (int k = 0; k < EXPOSURE_RAYS; ++k) {
         const double z = 1.0 - 2.0 * (k + 0.5) / EXPOSURE_RAYS, across = std::sqrt(std::max(0.0, 1.0 - z * z));
         const double phi = 2.399963229728653 * k;  // the golden angle, so the rays spread evenly
-        mean += galaxymodel::skyLight(observerPc, Vector3D(across * std::cos(phi), across * std::sin(phi), z), centerPc).mean();
+        mean += galaxymodel::skyLight(observerPc, Vector3D(across * std::cos(phi), across * std::sin(phi), z), centerPc,
+                                      faceReady ? &faceMap : nullptr)
+                    .mean();
     }
     mean /= EXPOSURE_RAYS;
     const double lit = galaxyScale * mean;
     modelExposure = lit > photoMean ? photoMean / lit : 1.0;
 
-    using namespace galaxymodel;
+    galaxyShader.setUniform("uMode", 0);
     galaxyShader.setUniform("uSize", sf::Glsl::Vec2(static_cast<float>(MODEL_W), static_cast<float>(MODEL_H)));
-    galaxyShader.setUniform("uFromCenter", glsl(fromCenter));
-    galaxyShader.setUniform("uScale", static_cast<float>(galaxyScale * modelExposure));
-    galaxyShader.setUniform("uNsc", sf::Glsl::Vec4(static_cast<float>(sersicRho0(NSC_MASS, NSC_RE, NSC_N, NSC_Q)),
-                                                    static_cast<float>(NSC_RE), static_cast<float>(sersicB(NSC_N)),
-                                                    static_cast<float>(sersicP(NSC_N))));
-    galaxyShader.setUniform("uDustPerGas", static_cast<float>(HYDROGEN_PER_CM3 * PARSEC_CM * AV_PER_HYDROGEN));
+    setGalaxyUniforms(fromCenter);
 
     const float w = static_cast<float>(MODEL_W), h = static_cast<float>(MODEL_H);
     sf::VertexArray quad(sf::PrimitiveType::TriangleStrip, 4);
@@ -516,6 +563,72 @@ void Renderer::drawStarfield(sf::RenderTarget& target, const Camera& camera, con
     sf::RenderStates states;
     states.shader = &skyShader;
     target.draw(quad, states);
+
+    drawGalaxyView(target, camera, frame, brightness, observerPc, centerPc);
+}
+
+void Renderer::drawGalaxyView(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
+                              float brightness, const Vector3D& observerPc, const Vector3D& centerPc) {
+    const double share = galaxy::skyImageShare(observerPc.magnitude());
+    const Vector3D fromCenter = observerPc - centerPc;
+    if (!modelReady || !modelOnce || share >= 1.0 || fromCenter.magnitude() > MODEL_REACH_PC) return;
+
+    const sf::FloatRect& area = camera.viewport;
+    const sf::Vector2u size(std::max(1u, static_cast<unsigned>(area.size.x / GALAXY_VIEW_SHRINK)),
+                            std::max(1u, static_cast<unsigned>(area.size.y / GALAXY_VIEW_SHRINK)));
+    const Vector3D right = frame.toGalactic(camera.rightAxis()), up = frame.toGalactic(camera.upAxis()),
+                   forward = frame.toGalactic(camera.forwardAxis());
+    const double scale = galaxyScale * modelExposure, focal = camera.focal();
+    const sf::Vector2f middle = camera.middle();
+
+    // Drawn again only when something it depends on has changed
+    const bool resized = galaxyView.getSize() != size;
+    if (resized && !galaxyView.resize(size)) return;
+    auto unchanged = [](const Vector3D& a, const Vector3D& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+    const bool same = galaxyViewOnce && !resized && unchanged(observerPc, viewFrom) && unchanged(right, viewRight) &&
+                      unchanged(up, viewUp) && unchanged(forward, viewForward) && scale == viewScale &&
+                      focal == viewFocal && middle == viewMiddle;
+    if (!same) {
+        // The view's middle in the smaller picture, counted from its bottom left like gl_FragCoord
+        const float cx = (middle.x - area.position.x) / GALAXY_VIEW_SHRINK;
+        const float cy = (area.size.y - (middle.y - area.position.y)) / GALAXY_VIEW_SHRINK;
+        galaxyShader.setUniform("uMode", 1);
+        galaxyShader.setUniform("uCenter", sf::Glsl::Vec2(cx, cy));
+        galaxyShader.setUniform("uFocal", static_cast<float>(focal / GALAXY_VIEW_SHRINK));
+        galaxyShader.setUniform("uRight", glsl(right));
+        galaxyShader.setUniform("uUp", glsl(up));
+        galaxyShader.setUniform("uForward", glsl(forward));
+        setGalaxyUniforms(fromCenter);
+
+        const float w = static_cast<float>(size.x), h = static_cast<float>(size.y);
+        sf::VertexArray quad(sf::PrimitiveType::TriangleStrip, 4);
+        quad[0].position = sf::Vector2f(0.f, 0.f);
+        quad[1].position = sf::Vector2f(w, 0.f);
+        quad[2].position = sf::Vector2f(0.f, h);
+        quad[3].position = sf::Vector2f(w, h);
+        sf::RenderStates states;
+        states.shader = &galaxyShader;
+        galaxyView.clear(sf::Color::Black);
+        galaxyView.draw(quad, states);
+        galaxyView.display();
+        galaxyView.setSmooth(true);
+        galaxyViewOnce = true;
+        viewFrom = observerPc;
+        viewRight = right;
+        viewUp = up;
+        viewForward = forward;
+        viewScale = scale;
+        viewFocal = focal;
+        viewMiddle = middle;
+    }
+
+    // Over the sky as much as the far image has faded, as bright as the Sky slider says
+    sf::Sprite sprite(galaxyView.getTexture());
+    sprite.setPosition(area.position);
+    sprite.setScale(sf::Vector2f(GALAXY_VIEW_SHRINK, GALAXY_VIEW_SHRINK));
+    const auto level = static_cast<std::uint8_t>(255.0 * std::clamp(static_cast<double>(brightness), 0.0, 1.0) + 0.5);
+    sprite.setColor(sf::Color(level, level, level, static_cast<std::uint8_t>(255.0 * (1.0 - share) + 0.5)));
+    target.draw(sprite);
 }
 
 void Renderer::addSegment(const Camera& camera, Vector3D a, Vector3D b, sf::Color ca, sf::Color cb) {
@@ -525,7 +638,7 @@ void Renderer::addSegment(const Camera& camera, Vector3D a, Vector3D b, sf::Colo
 }
 
 double Renderer::drawGrid(sf::RenderTarget& target, const Camera& camera, const std::vector<sheet::Mass>& masses,
-                          double sheetDepth) {
+                          double sheetDepth, double opacity) {
     // A square grid around the target. Its spacing follows the zoom, and it fades at the edges
     const double step = niceStep(camera.distance / 5.0);
     const Vector3D& t = camera.target;
@@ -533,7 +646,8 @@ double Renderer::drawGrid(sf::RenderTarget& target, const Camera& camera, const 
     const double reach = GRID_LINES * step;
     auto shade = [&](double x, double y) {
         const double fade = std::max(0.0, 1.0 - std::hypot(x - cx, y - cy) / reach);
-        return sf::Color(GRID_COLOR.r, GRID_COLOR.g, GRID_COLOR.b, static_cast<std::uint8_t>(40.0 * fade));
+        return sf::Color(GRID_COLOR.r, GRID_COLOR.g, GRID_COLOR.b,
+                         static_cast<std::uint8_t>(40.0 * fade * std::clamp(opacity, 0.0, 1.0)));
     };
 
     // psi at the middle of the view, using the bodies' real sizes

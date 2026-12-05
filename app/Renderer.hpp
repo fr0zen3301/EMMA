@@ -3,6 +3,7 @@
 #include "SceneFrame.hpp"
 #include "SpacetimeSheet.hpp"
 #include "emma/Body.hpp"
+#include "emma/GalaxyModel.hpp"
 #include "emma/Simulation.hpp"
 #include <SFML/Graphics.hpp>
 #include <array>
@@ -96,8 +97,9 @@ public:
     // Draws the grid. With masses and a sheetDepth above 0, it bends where clocks run slower.
     // Returns psi at the middle of the view, the wells added up (the clock readout counts the
     // nearest body exactly instead, with sheet::clockSlowdownAt)
+    // opacity scales how strongly it's drawn, 1 as usual and 0 not at all
     double drawGrid(sf::RenderTarget& target, const Camera& camera, const std::vector<sheet::Mass>& masses = {},
-                    double sheetDepth = 0.0);
+                    double sheetDepth = 0.0, double opacity = 1.0);
     // Every body's trail, except the one at index skip, drawn inside a traced hole's picture
     void drawTrails(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
                     const std::vector<emma::Body>& bodies, int skip = -1);
@@ -208,6 +210,16 @@ private:
     // Works out galaxyScale and photoMean from the sky image: the model's light scaled so that, from the
     // Sun, it matches the photographed band
     void calibrateModel(const sf::Image& image);
+    // Loads ESA's face-on picture for the Milky Way's disk: the texture for the shader and a smaller
+    // copy in linear light for the CPU's twin. False if it isn't there
+    bool loadFace();
+    // Sets the galaxy shader's uniforms that both its modes share
+    void setGalaxyUniforms(const emma::Vector3D& fromCenter);
+    // Draws the Milky Way straight onto the screen, one ray per pixel at half size, over the sky as
+    // much as the far image has faded: sharp where the sky map would be blurred. Drawn again only when
+    // the camera or the exposure changes
+    void drawGalaxyView(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame, float brightness,
+                        const emma::Vector3D& observerPc, const emma::Vector3D& centerPc);
     // The sky map both shaders read: the baked one, or black if there's none
     const sf::Texture& skyTexture() const;
     // A file in the textures folder, next to the program or in the working folder
@@ -279,6 +291,14 @@ private:
     double galaxyScale = 0.0;            // the model's light to the sky map's light, from the Sun's band
     double photoMean = 0.0;              // the sky image's mean light over the whole sky
     double modelExposure = 1.0;          // how far the exposure was turned down for the last painting
+    sf::Texture faceTexture;             // ESA's face-on Milky Way
+    emma::galaxymodel::FaceMap faceMap;  // the same, smaller and in linear light, for the CPU
+    bool faceReady = false;
+    sf::RenderTexture galaxyView;        // the Milky Way on the screen, at half size
+    bool galaxyViewOnce = false;
+    emma::Vector3D viewFrom, viewRight, viewUp, viewForward;  // what it was drawn for
+    double viewScale = 0.0, viewFocal = 0.0;
+    sf::Vector2f viewMiddle;
     sf::RenderTexture traced;            // the last ray-traced picture
     std::array<double, 25> traceKey{};   // the view it was drawn for
     std::array<float, 64> diskFluxTable{};  // the shader's uFlux
