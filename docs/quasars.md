@@ -1,6 +1,6 @@
 # Quasars
 
-This document explains what a quasar is, what makes it shine, why its jet looks one-sided and faster than light, and how EMMA shows 3C 273, the first quasar found. Pick Quasar 3C 273 in the system list: the black hole sits in the middle, and 48 gas clouds orbit it the way the GRAVITY instrument saw them. Go to 3C 273 in the Black holes tab to see its disk and its jet up close, ray traced.
+This document explains what a quasar is, what makes it shine, why its jet looks one-sided and faster than light, and how EMMA shows 3C 273, the first quasar found. Pick Quasar 3C 273 in the system list: the black hole sits in the middle, and 48 gas clouds orbit it the way the GRAVITY instrument saw them. The jet shows from the start, as a beam coming toward you. Go to 3C 273 in the Black holes tab to see its disk and its jet up close, ray traced.
 
 ## 1. What a quasar is and why EMMA has one
 
@@ -98,13 +98,21 @@ Decision: an exponential spread, starting from 0.23 of the mean radius and cut o
 
 Problem: the broad-line region's clouds are about 4,900 Schwarzschild radii out from the hole. The disk that makes most of the light and the base of the jet are a few to a few tens of Schwarzschild radii. Nothing has resolved 3C 273's disk or the base of its jet.
 
-Decision: the clouds are bodies at their measured distances, so they orbit at their real speeds and periods. The disk and the jet are drawn by the ray tracer up close. The disk is EMMA's Thin disk look, the same one any hole gets: its shape follows the thin-disk model, but its colors are chosen to look good, and a real quasar's disk gives off much of its light in the ultraviolet. The jet's beaming is real: its brightness on each side is multiplied by δ^(2 + α) along each ray, with each ray's own direction. Its shape, a tube 0.5 Rs in radius at 3 Rs from the hole that widens as it goes, and how bright it is at rest, are drawing choices. It's drawn out to 60 Rs; the real one runs on much farther.
+Decision: the clouds are bodies at their measured distances, so they orbit at their real speeds and periods. The disk and the jet are drawn by the ray tracer up close. The disk is EMMA's Thin disk look, the same one any hole gets: its shape follows the thin-disk model, but its colors are chosen to look good, and a real quasar's disk gives off much of its light in the ultraviolet. The jet's beaming is real: its brightness on each side is multiplied by δ^(2 + α) along each ray, with each ray's own direction. Its shape, a tube 0.5 Rs in radius at 3 Rs from the hole that widens as it goes, and how bright it is at rest, are drawing choices. Up close it's drawn out to 60 Rs. From farther out it becomes a beam, below.
 
 ### Where to look from
 
 Problem: Go to looks at other holes from just above their disk. From there 3C 273's jet is side-on and almost invisible, dimmed a thousandfold by its own motion.
 
 Decision: Go to looks at 3C 273 from Earth's direction, the view we have, 12° off the jet, from 20 Rs, about 100 AU. That's what a person floating there would see: the shadow about 15° across, a third of the view, and the disk filling the frame round it. How big a hole looks depends only on how many of its own Schwarzschild radii away you are, so from 20 Rs any hole looks this big. The jet's near part streaks past beside the camera. Turning the view to the side shows the jet fade, and scrolling in goes as close as 6.5 Rs, where the shadow fills the view.
+
+### Seeing it from far away
+
+Problem: the ray tracer only runs once the hole's shadow is big enough on screen. From the scene's starting view the shadow is a speck, so the disk and the jet only showed after Go to.
+
+Decision: while the hole isn't ray traced, EMMA draws the quasar's light as a glow round the hole, and the jet as a beam each way along its axis, 0.5 parsecs long. Each side is as bright as δ^(2 + α) makes it at its angle to where you're looking from, with Γ = 11 and α = 0.8, as up close. A screen can't show a range of 190,000, so the brightness goes on a logarithmic curve six factors of ten deep, measured down from the jet seen head-on. From Earth's direction the near side shows at about 63% of full, from 45° off at about 13%, and the counterjet and the side-on view not at all. The jet points 12° from our line of sight, so in the starting view the beam runs from the hole almost straight toward you, off the edge of the screen.
+
+The length, the curve and the width are drawing choices. The beam is a cone that widens at about 2° for its glow and 0.5° for its bright core, wider than the real jet so it reads as a beam, and its width is a real length, so the end coming toward you looks wider. The real jet runs on for more than 100 kpc (Marchenko et al. 2016).
 
 ### The sky there
 
@@ -117,10 +125,11 @@ The innermost clouds go round in about 29 years and the outermost in about 1,500
 ## Things to try
 
 1. Pick Quasar 3C 273 and let it run. The inner clouds go round several times while the outer ones barely move. Hover over a cloud to see its speed, a few thousand km/s.
-2. Go to 3C 273. The disk is almost face-on and the jet points nearly at you. Right-drag to turn the view to the side and watch the jet fade.
-3. Turn Doppler off. The far side of the jet appears, as bright as the near side, which is how the jet would look if it weren't moving. The disk loses its bright side too.
-4. Turn Bend light off to see the disk without gravity bending its far side into view.
-5. In the solar system, find 3C 273's name on the sky, in Virgo.
+2. Before going anywhere, right-drag to turn the view. The beam fades as you turn away from its line and is gone side-on; turn back and it returns. Untick Jet in the Black holes tab to hide it.
+3. Go to 3C 273. The disk is almost face-on and the jet points nearly at you. Right-drag to turn the view to the side and watch the jet fade.
+4. Turn Doppler off. The far side of the jet appears, as bright as the near side, which is how the jet would look if it weren't moving. The disk loses its bright side too.
+5. Turn Bend light off to see the disk without gravity bending its far side into view.
+6. In the solar system, find 3C 273's name on the sky, in Virgo.
 
 ## Glossary
 
@@ -162,6 +171,7 @@ The innermost clouds go round in about 29 years and the outermost in about 1,500
 - Z.-X. Zhang et al. (2019), ApJ 876, 49: the Hβ lag and width, the light at 5,100 Å, and the jet's Lorentz factor and angle.
 - J.-M. Wang et al. (2020), Nature Astronomy 4, 517: the parallax distance, 551.5 Mpc.
 - T. Savolainen et al., arXiv 0708.0144: Lorentz factors across the jet, and a blob at 6.5 times the speed of light.
+- V. Marchenko et al. (2016), arXiv 1602.01654: the large-scale jet, longer than 100 kpc.
 - M. J. Rees (1966), Nature 211, 468: apparent faster-than-light motion.
 - K. R. Lind & R. D. Blandford (1985), ApJ 295, 358: beaming in a steady jet.
 - N. I. Shakura & R. A. Sunyaev (1973), A&A 24, 337: the thin disk.
