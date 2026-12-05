@@ -1,10 +1,12 @@
 #include "Renderer.hpp"
 #include "BlackHoleShader.hpp"
+#include "GalaxySkyShader.hpp"
 #include "SkyShader.hpp"
 #include "SpacetimeSheet.hpp"
 #include "SurfaceShader.hpp"
 #include "emma/BlackHole.hpp"
 #include "emma/Galaxy.hpp"
+#include "emma/GalaxyModel.hpp"
 #include "emma/Kerr.hpp"
 #include "emma/KerrRay.hpp"
 #include "emma/NeutronStar.hpp"
@@ -39,6 +41,16 @@ constexpr double LOOK_WIDTH = 8192.0;     // texels across the map star_look.csv
 constexpr unsigned SPOT_SIZE = 64;        // px, the soft spot drawn for each star
 constexpr double SPOT_SIGMAS = 5.0;       // the spot reaches this many of its widths out, where it's dark
 constexpr double GAMMA = 2.2;             // light to screen values, as the sky image was made with
+
+// The Milky Way from the model, painted where the far image fades (stage 3 of the sky by place)
+constexpr unsigned MODEL_W = 1024, MODEL_H = 512;  // texels: the model is smooth, so a small map does
+constexpr double MODEL_MOVE = 0.05;      // paint again once the camera moves this share of its distance to the center
+constexpr double MODEL_NEAR_CENTER_PC = 1e-3;  // added to that distance, so it never asks for less than this
+constexpr double MODEL_REACH_PC = 1e5;   // farther than this from the center, the Galaxy is under a texel: black
+constexpr int EXPOSURE_RAYS = 256;       // directions the exposure is worked out from
+constexpr int CALIBRATE_BAND_DEG = 20;   // the band the model is matched to the photo in, |b| up to this
+constexpr int CALIBRATE_STEP_DEG = 2;
+constexpr int CALIBRATE_BOX = 4;         // texels each side of a sample the photo is averaged over
 
 constexpr int GRID_LINES = 20;     // grid lines on each side of the middle
 const sf::Color GRID_COLOR(120, 126, 165);
@@ -218,6 +230,15 @@ bool Renderer::prepareSky() {
     bakedSky.setRepeated(true);  // longitude wraps around
     bakeReady = true;
 
+    // The model's Milky Way, painted where the far image fades, its light scaled to the photo's
+    if (sf::Shader::isAvailable() && galaxyShader.loadFromMemory(GALAXY_SKY_SHADER, sf::Shader::Type::Fragment) &&
+        modelSky.resize(sf::Vector2u(MODEL_W, MODEL_H))) {
+        modelSky.setSmooth(true);
+        modelSky.setRepeated(true);
+        calibrateModel(image);
+        modelReady = galaxyScale > 0.0 && photoMean > 0.0;
+    }
+
     if (withStars) {
         // near_stars.csv: hip, x, y, z (pc), absolute V, r, g, b. star_look.csv: V, light, peak
         for (const std::vector<double>& row : readNumbers(*nearPath)) {
@@ -274,31 +295,141 @@ Renderer::StarLook Renderer::lookFor(double magnitude) const {
     return StarLook{magnitude, a.light * std::pow(b.light / a.light, t), a.peak * std::pow(b.peak / a.peak, t)};
 }
 
-void Renderer::bakeSky(const Vector3D& observerPc, bool sunIsBody) {
-    // Paint again only when it would show: the far image's share changed, or the camera moved far
-    // enough to shift the nearest painted star by about a texel. A big jump, like a new scene, is
-    // painted at once; small moves at most every BAKE_EVERY seconds
+void Renderer::calibrateModel(const sf::Image& image) {
+    const sf::Vector2u size = image.getSize();
+    const std::uint8_t* px = image.getPixelsPtr();
+    if (size.x == 0 || size.y == 0) return;
+    auto texelLight = [&](unsigned i, unsigned j) {
+        const std::uint8_t* p = px + (static_cast<std::size_t>(j) * size.x + i) * 4;
+        return (std::pow(p[0] / 255.0, GAMMA) + std::pow(p[1] / 255.0, GAMMA) + std::pow(p[2] / 255.0, GAMMA)) / 3.0;
+    };
+
+    // The photographed sky's mean light over the whole sky, each row weighted by the sky it covers
+    double sum = 0.0, weight = 0.0;
+    for (unsigned j = 0; j < size.y; j += 8) {
+        const double w = std::cos((0.5 - (j + 0.5) / size.y) * units::PI);
+        for (unsigned i = 0; i < size.x; i += 8) {
+            sum += w * texelLight(i, j);
+            weight += w;
+        }
+    }
+    photoMean = weight > 0.0 ? sum / weight : 0.0;
+
+    // The scale: the median, along the band seen from the Sun, of the photo's light over the model's. The
+    // image's first row is the north, its middle column the Galactic center
+    std::vector<double> ratios;
+    for (int b = -CALIBRATE_BAND_DEG; b <= CALIBRATE_BAND_DEG; b += CALIBRATE_STEP_DEG)
+        for (int l = -180; l < 180; l += CALIBRATE_STEP_DEG) {
+            const double lon = l * units::DEG, lat = b * units::DEG;
+            const Vector3D dir(std::cos(lat) * std::cos(lon), std::cos(lat) * std::sin(lon), std::sin(lat));
+            const double model = galaxymodel::skyLight(Vector3D(), dir, galaxymodel::defaultCenterPc()).mean();
+            if (model <= 0.0) continue;
+            const int ci = static_cast<int>((lon / (2.0 * units::PI) + 0.5) * size.x);
+            const int cj = static_cast<int>((0.5 - lat / units::PI) * size.y);
+            double photo = 0.0;
+            int count = 0;
+            for (int dj = -CALIBRATE_BOX; dj <= CALIBRATE_BOX; ++dj)
+                for (int di = -CALIBRATE_BOX; di <= CALIBRATE_BOX; ++di) {
+                    const int j = std::clamp(cj + dj, 0, static_cast<int>(size.y) - 1);
+                    const int i = ((ci + di) % static_cast<int>(size.x) + static_cast<int>(size.x)) % static_cast<int>(size.x);
+                    photo += texelLight(static_cast<unsigned>(i), static_cast<unsigned>(j));
+                    ++count;
+                }
+            ratios.push_back(photo / count / model);
+        }
+    if (ratios.empty()) return;
+    std::nth_element(ratios.begin(), ratios.begin() + static_cast<std::ptrdiff_t>(ratios.size() / 2), ratios.end());
+    galaxyScale = ratios[ratios.size() / 2];
+}
+
+bool Renderer::bakeModel(const Vector3D& observerPc, const Vector3D& centerPc) {
+    modelFrom = observerPc;
+    modelCenter = centerPc;
+    modelOnce = true;
+    const Vector3D fromCenter = observerPc - centerPc;
+    if (fromCenter.magnitude() > MODEL_REACH_PC) {
+        modelSky.clear(sf::Color::Black);
+        modelSky.display();
+        modelExposure = 1.0;
+        return true;
+    }
+
+    // The exposure, like an eye's: never brighter than the photo, but turned down where the sky as a
+    // whole is brighter than ours, so its shape still shows. A drawing choice
+    double mean = 0.0;
+    for (int k = 0; k < EXPOSURE_RAYS; ++k) {
+        const double z = 1.0 - 2.0 * (k + 0.5) / EXPOSURE_RAYS, across = std::sqrt(std::max(0.0, 1.0 - z * z));
+        const double phi = 2.399963229728653 * k;  // the golden angle, so the rays spread evenly
+        mean += galaxymodel::skyLight(observerPc, Vector3D(across * std::cos(phi), across * std::sin(phi), z), centerPc).mean();
+    }
+    mean /= EXPOSURE_RAYS;
+    const double lit = galaxyScale * mean;
+    modelExposure = lit > photoMean ? photoMean / lit : 1.0;
+
+    using namespace galaxymodel;
+    galaxyShader.setUniform("uSize", sf::Glsl::Vec2(static_cast<float>(MODEL_W), static_cast<float>(MODEL_H)));
+    galaxyShader.setUniform("uFromCenter", glsl(fromCenter));
+    galaxyShader.setUniform("uScale", static_cast<float>(galaxyScale * modelExposure));
+    galaxyShader.setUniform("uNsc", sf::Glsl::Vec4(static_cast<float>(sersicRho0(NSC_MASS, NSC_RE, NSC_N, NSC_Q)),
+                                                    static_cast<float>(NSC_RE), static_cast<float>(sersicB(NSC_N)),
+                                                    static_cast<float>(sersicP(NSC_N))));
+    galaxyShader.setUniform("uDustPerGas", static_cast<float>(HYDROGEN_PER_CM3 * PARSEC_CM * AV_PER_HYDROGEN));
+
+    const float w = static_cast<float>(MODEL_W), h = static_cast<float>(MODEL_H);
+    sf::VertexArray quad(sf::PrimitiveType::TriangleStrip, 4);
+    quad[0].position = sf::Vector2f(0.f, 0.f);
+    quad[1].position = sf::Vector2f(w, 0.f);
+    quad[2].position = sf::Vector2f(0.f, h);
+    quad[3].position = sf::Vector2f(w, h);
+    sf::RenderStates states;
+    states.shader = &galaxyShader;
+    modelSky.clear(sf::Color::Black);
+    modelSky.draw(quad, states);
+    modelSky.display();
+    return true;
+}
+
+void Renderer::bakeSky(const Vector3D& observerPc, const Vector3D& centerPc, bool sunIsBody) {
+    // Paint again only when it would show: the far image's share changed, the camera moved far
+    // enough to shift the nearest painted star by about a texel, or the model's Milky Way needs painting
+    // again. A big jump, like a new scene, is painted at once; small moves at most every BAKE_EVERY seconds
     const double share = galaxy::skyImageShare(observerPc.magnitude());
     const double moved = (observerPc - bakedFrom).magnitude();
+    const bool modelDue =
+        modelReady && share < 1.0 &&
+        (!modelOnce || (centerPc - modelCenter).magnitude() > 1e-6 ||
+         (observerPc - modelFrom).magnitude() >
+             MODEL_MOVE * ((observerPc - centerPc).magnitude() + MODEL_NEAR_CENTER_PC));
     const bool changed = !bakedOnce || sunIsBody != bakedSunIsBody || std::abs(share - bakedShare) > 0.005 ||
-                         moved > BAKE_SHIFT * nearestPc;
+                         moved > BAKE_SHIFT * nearestPc || modelDue;
     if (!changed) return;
     if (bakedOnce && moved < nearestPc && sinceBake.getElapsedTime().asSeconds() < BAKE_EVERY) return;
+    if (modelDue) bakeModel(observerPc, centerPc);
 
     const sf::Vector2u size = bakedSky.getSize();
     const float w = static_cast<float>(size.x), h = static_cast<float>(size.y);
     bakedSky.clear(sf::Color::Black);
 
     // The far image, upside down: in a texture painted this way the first row is the bottom of the
-    // picture, and the shaders read the first row as the north, the top of an image file
+    // picture, and the shaders read the first row as the north, the top of an image file. With the
+    // model it's drawn whole and the model laid over it; without, it fades to black
+    const bool withModel = modelReady && modelOnce;
     if (share > 0.0) {
         sf::Sprite far(*farSky);
         const sf::Vector2u farSize = farSky->getSize();
         far.setScale(sf::Vector2f(w / static_cast<float>(farSize.x), -h / static_cast<float>(farSize.y)));
         far.setPosition(sf::Vector2f(0.f, h));
-        const auto level = static_cast<std::uint8_t>(255.0 * share + 0.5);
+        const auto level = static_cast<std::uint8_t>(withModel ? 255 : 255.0 * share + 0.5);
         far.setColor(sf::Color(level, level, level));
         bakedSky.draw(far);
+    }
+    // The model's Milky Way, over the far image as much as the far image has faded. Both maps are painted
+    // the same way up, so it's drawn as it is
+    if (withModel && share < 1.0) {
+        sf::Sprite model(modelSky.getTexture());
+        model.setScale(sf::Vector2f(w / static_cast<float>(MODEL_W), h / static_cast<float>(MODEL_H)));
+        model.setColor(sf::Color(255, 255, 255, static_cast<std::uint8_t>(255.0 * (1.0 - share) + 0.5)));
+        bakedSky.draw(model);
     }
 
     // The near stars, each as a soft spot as wide and bright as the image drew stars that bright
@@ -358,10 +489,11 @@ void Renderer::bakeSky(const Vector3D& observerPc, bool sunIsBody) {
 }
 
 void Renderer::drawStarfield(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame,
-                             float brightness, const Vector3D& observerPc, bool sunIsBody) {
+                             float brightness, const Vector3D& observerPc, const Vector3D& centerPc,
+                             bool sunIsBody) {
     skyBrightness = brightness;
     if (brightness <= 0.f || !prepareSky()) return;
-    bakeSky(observerPc, sunIsBody);
+    bakeSky(observerPc, centerPc, sunIsBody);
 
     // The shader works out each pixel's direction from the camera's axes, in Galactic coordinates
     // like the map. gl_FragCoord counts from the window's bottom left, so the middle is flipped

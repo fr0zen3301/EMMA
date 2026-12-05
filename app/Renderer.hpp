@@ -86,12 +86,13 @@ public:
     void setAssetFolder(const std::filesystem::path& exeDir) { assetFolder = exeDir; }
 
     // Draws the sky behind everything, as seen from observerPc: where the camera is in the Galaxy,
-    // in parsecs from the Sun (Galactic). The far sky image fades out away from the Sun, and the
-    // stars within 100 pc are painted where they'd be from there. sunIsBody: the scene has the Sun
-    // as a body, so it isn't painted as a star too. brightness is the Sky slider, 1 as converted
-    // and 0 off; the ray tracer uses it too. Draws nothing if the sky can't be loaded
+    // in parsecs from the Sun (Galactic). The far sky image fades out away from the Sun into the
+    // Milky Way painted from the model, with the Galactic center at centerPc, and the stars within
+    // 100 pc are painted where they'd be from there. sunIsBody: the scene has the Sun as a body, so
+    // it isn't painted as a star too. brightness is the Sky slider, 1 as converted and 0 off; the
+    // ray tracer uses it too. Draws nothing if the sky can't be loaded
     void drawStarfield(sf::RenderTarget& target, const Camera& camera, const SceneFrame& frame, float brightness,
-                       const emma::Vector3D& observerPc, bool sunIsBody);
+                       const emma::Vector3D& observerPc, const emma::Vector3D& centerPc, bool sunIsBody);
     // Draws the grid. With masses and a sheetDepth above 0, it bends where clocks run slower.
     // Returns psi at the middle of the view, the wells added up (the clock readout counts the
     // nearest body exactly instead, with sheet::clockSlowdownAt)
@@ -200,7 +201,13 @@ private:
     bool prepareSky();
     // Paints the sky as seen from observerPc into bakedSky, if it has changed enough to show since
     // the last time
-    void bakeSky(const emma::Vector3D& observerPc, bool sunIsBody);
+    void bakeSky(const emma::Vector3D& observerPc, const emma::Vector3D& centerPc, bool sunIsBody);
+    // Paints the model's Milky Way as seen from observerPc into modelSky, if the camera has moved far
+    // enough for it to change. True if it painted
+    bool bakeModel(const emma::Vector3D& observerPc, const emma::Vector3D& centerPc);
+    // Works out galaxyScale and photoMean from the sky image: the model's light scaled so that, from the
+    // Sun, it matches the photographed band
+    void calibrateModel(const sf::Image& image);
     // The sky map both shaders read: the baked one, or black if there's none
     const sf::Texture& skyTexture() const;
     // A file in the textures folder, next to the program or in the working folder
@@ -263,6 +270,15 @@ private:
     bool bakedSunIsBody = false;
     double nearestPc = 1.0;              // the nearest star painted, last time
     sf::Clock sinceBake;
+    // The Milky Way from the model (stage 3 of the sky by place)
+    sf::Shader galaxyShader;
+    bool modelReady = false;             // the shader loaded and modelSky has its size
+    bool modelOnce = false;              // modelSky has been painted
+    sf::RenderTexture modelSky;          // the model's Milky Way, smaller than the sky map: it's smooth
+    emma::Vector3D modelFrom, modelCenter;  // where it was painted from, and the center it used
+    double galaxyScale = 0.0;            // the model's light to the sky map's light, from the Sun's band
+    double photoMean = 0.0;              // the sky image's mean light over the whole sky
+    double modelExposure = 1.0;          // how far the exposure was turned down for the last painting
     sf::RenderTexture traced;            // the last ray-traced picture
     std::array<double, 25> traceKey{};   // the view it was drawn for
     std::array<float, 64> diskFluxTable{};  // the shader's uFlux

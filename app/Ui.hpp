@@ -42,7 +42,9 @@ struct UiState {
     int gargantuaLook = 0;        // 0 = Thorne's spin, with Doppler and gravity's shifts; 1 = the film's look
     float skyBrightness = 1.f;    // the background sky: 1 = as converted, 0 = off
     bool skyNames = true;         // names of galaxies, nebulae and bright stars on the sky. Always on
-    bool sunSkyEverywhere = true; // the sky as seen from the Sun, wherever the camera is. Always on
+    // The sky as seen from the Sun, wherever the camera is. Off since 5 December 2026: the sky is
+    // painted from where the camera is, the first stage of the sky by place
+    bool sunSkyEverywhere = false;
     bool neutronBendLight = true; // a neutron star's light bends round it
     bool neutronSpin = true;      // the drawn neutron star turns
     bool neutronDoppler = true;   // a moving neutron star looks brighter coming toward you

@@ -7,6 +7,7 @@
 #include "emma/Clock.hpp"
 #include "emma/Constants.hpp"
 #include "emma/Galaxy.hpp"
+#include "emma/GalaxyModel.hpp"
 #include "emma/Horizons.hpp"
 #include "emma/Kerr.hpp"
 #include "emma/Quasar.hpp"
@@ -56,6 +57,10 @@ constexpr double QUASAR_VIEW_DISTANCE = 20.0;
 // How far 3C 273's jet is drawn as a beam when the hole isn't ray traced, in parsecs. A drawing choice: from
 // the scene's starting view, 0.5 pc stays in front of the eye. The real jet runs on for more than 100 kpc
 constexpr double JET_BEAM_PC = 0.5;
+// The names on the sky sit where things are seen from the Sun. They show only while the camera is
+// within this many parsecs of it, about 2,000 AU: there Alpha Centauri, the nearest named star at
+// 1.34 pc, has moved under half a degree on the sky
+constexpr double SKY_NAMES_REACH_PC = 0.01;
 constexpr float DOUBLE_CLICK_SECONDS = 0.4f; // longest gap between the two clicks of a double-click
 constexpr float GLIDE_SECONDS = 0.4f;        // how long the camera takes to glide to a body
 // The closest the camera gets to a body, in its radii. From 1 / sin(22.5 degrees) = 2.61 radii the
@@ -691,6 +696,10 @@ int main(int argc, char** argv) {
         // Where the camera sees the sky from: the scene's place in the Galaxy plus the camera's own
         // place in the scene, measured from the Sun if the scene has one. Galactic, parsecs from the Sun
         Vector3D observerPc;
+        // Where the Galactic center is for the model's Milky Way: Sgr A* where the scene has it as a body,
+        // so the S-stars scene's 8,277 pc puts the camera in the middle of the nuclear star cluster; R0
+        // toward Galactic +x otherwise, where the solar system's Sgr A* is drawn
+        Vector3D centerPc = galaxymodel::defaultCenterPc();
         bool sunIsBody = state.sunSkyEverywhere;
         if (!state.sunSkyEverywhere) {
             Vector3D origin;  // what the scene's place is measured to
@@ -701,8 +710,11 @@ int main(int argc, char** argv) {
                 }
             const Vector3D eye = camera.target + camera.eyeOffset();
             observerPc = sim.placePc() + frame.toGalactic(eye - origin) / units::AU_PER_PARSEC;
+            for (const Body& b : sim.getBodies())
+                if (b.name == ui::SGR_A)
+                    centerPc = sim.placePc() + frame.toGalactic(frame.place(b.position) - origin) / units::AU_PER_PARSEC;
         }
-        renderer.drawStarfield(window, camera, frame, state.skyBrightness, observerPc, sunIsBody);
+        renderer.drawStarfield(window, camera, frame, state.skyBrightness, observerPc, centerPc, sunIsBody);
         // Black holes go first, since a ray-traced one covers the whole view
         std::vector<Renderer::BlackHoleSight> sights;
         if (sim.preset() == Preset::SolarSystem) {
@@ -923,7 +935,9 @@ int main(int argc, char** argv) {
         const bool bentView =
             tracedStar >= 0 || std::any_of(holes.begin(), holes.end(),
                                            [](const Renderer::BlackHoleShot& h) { return h.rayTraced; });
-        if (state.skyNames && state.skyBrightness > 0.f && !bentView) ui::drawSkyLabels(camera, frame);
+        if (state.skyNames && state.skyBrightness > 0.f && !bentView &&
+            observerPc.magnitude() < SKY_NAMES_REACH_PC)
+            ui::drawSkyLabels(camera, frame);
 
         if (state.showLabels) {
             ui::drawLabels(camera, frame, sim.getBodies(), hiddenBody);

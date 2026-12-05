@@ -9,6 +9,7 @@
 #include "emma/Constants.hpp"
 #include "emma/FrameDragging.hpp"
 #include "emma/Galaxy.hpp"
+#include "emma/GalaxyModel.hpp"
 #include "emma/GravitationalWaves.hpp"
 #include "emma/Gravity.hpp"
 #include "emma/Horizons.hpp"
@@ -27,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <random>
 #include <string>
@@ -1828,6 +1830,171 @@ void testLenseThirringNoWork() {
           total.magnitude() / scale);
 }
 
+// Simpson's rule for f on [a, b] in n pieces (n even)
+template <class F>
+double simpson(F f, double a, double b, int n) {
+    const double h = (b - a) / n;
+    double sum = f(a) + f(b);
+    for (int i = 1; i < n; ++i) sum += f(a + i * h) * (i % 2 ? 4.0 : 2.0);
+    return sum * h / 3.0;
+}
+
+// The mass of a density that depends on R and z, over the whole Galaxy: 2 pi R dR dz, both halves of z
+template <class F>
+double diskMass(F rho, double rMax, double zMax) {
+    return simpson([&](double R) {
+               return 2.0 * units::PI * R * 2.0 * simpson([&](double z) { return rho(R, z); }, 0.0, zMax, 400);
+           },
+           0.0, rMax, 800);
+}
+
+// The mass of a density that depends on m = sqrt(R^2 + (z/q)^2) only: 4 pi q m^2 dm, stepped in ln m
+template <class F>
+double spheroidMass(F rho, double q, double mMin, double mMax) {
+    return simpson([&](double u) {
+               const double m = std::exp(u);
+               return 4.0 * units::PI * q * m * m * m * rho(m);
+           },
+           std::log(mMin), std::log(mMax), 4000);
+}
+
+void testGalaxyModelMasses() {
+    using namespace galaxymodel;
+    // McMillan (2017): his section 2.1 gives the bulge 8.9e9 Msun for a scale density of 9.93e10 Msun/kpc^3,
+    // so 8.82e9 for Table 3's 98.4 Msun/pc^3. Table 3 itself lists 9.23e9, which that density doesn't give:
+    // a mismatch inside the paper, 4%. All stars (bulge and both disks): Table 3's 5.43e10 Msun
+    const double bulge = spheroidMass([](double m) { return bulgeDensity(m, 0.0); }, BULGE_Q, 1e-3, 3e4);
+    const double thin = diskMass(thinDiskDensity, 30.0 * THIN_RD, 30.0 * THIN_ZD);
+    const double thick = diskMass(thickDiskDensity, 30.0 * THICK_RD, 30.0 * THICK_ZD);
+    std::printf("  bulge %.3e, thin disk %.3e (2 pi Sigma0 Rd^2 = %.3e), thick disk %.3e (%.3e), stars %.3e Msun\n",
+                bulge, thin, 2.0 * units::PI * THIN_SIGMA0 * THIN_RD * THIN_RD, thick,
+                2.0 * units::PI * THICK_SIGMA0 * THICK_RD * THICK_RD, bulge + thin + thick);
+    const double bulgeFromText = 8.9e9 * BULGE_RHO0 / 99.3;
+    CHECK(relative(bulge, bulgeFromText) < 0.02, "the bulge holds %.3e Msun, McMillan's text gives %.3e", bulge,
+          bulgeFromText);
+    CHECK(relative(thin, 2.0 * units::PI * THIN_SIGMA0 * THIN_RD * THIN_RD) < 1e-3, "the thin disk holds %.4e", thin);
+    CHECK(relative(thick, 2.0 * units::PI * THICK_SIGMA0 * THICK_RD * THICK_RD) < 1e-3, "the thick disk holds %.4e",
+          thick);
+    CHECK(relative(bulge + thin + thick, 5.43e10) < 0.02, "the stars add up to %.3e Msun, McMillan's 5.43e10",
+          bulge + thin + thick);
+
+    // McMillan's Table 1: HI 1.1e10 and H2 1.2e9 Msun, both quoted to two figures. (His text gives the
+    // mass as 2 pi Sigma0 Rd Rm K2(2 sqrt(Rm/Rd)), which is half these: the integral has a factor 2 more)
+    const double atomic = diskMass(atomicGasDensity, 30.0 * HI_RD, 40.0 * HI_ZD);
+    const double molecular = diskMass(molecularGasDensity, 30.0 * H2_RD, 40.0 * H2_ZD);
+    std::printf("  gas: HI %.3e, H2 %.3e Msun\n", atomic, molecular);
+    CHECK(relative(atomic, 1.1e10) < 0.05, "the HI disk holds %.3e Msun, McMillan's 1.1e10", atomic);
+    CHECK(relative(molecular, 1.2e9) < 0.05, "the H2 disk holds %.3e Msun, McMillan's 1.2e9", molecular);
+
+    // The nuclear star cluster holds Schoedel's 2.5e7 Msun
+    const double nsc = spheroidMass([](double m) { return nscDensity(m, 0.0); }, NSC_Q, 1e-6, 1e4);
+    std::printf("  nuclear star cluster %.4e Msun\n", nsc);
+    CHECK(relative(nsc, NSC_MASS) < 0.01, "the nuclear star cluster holds %.4e Msun", nsc);
+}
+
+void testGalaxyModelShape() {
+    using namespace galaxymodel;
+    // A round Prugniel-Simien cluster puts half its mass inside Re seen in projection, as the Sersic
+    // profile it stands in for does: the mass inside the sphere of radius Re, plus the parts of the
+    // shells beyond it that fall inside the cylinder
+    const double rho0 = sersicRho0(1.0, NSC_RE, NSC_N, 1.0);
+    auto rho = [&](double r) { return sersicDensity(r, rho0, NSC_RE, NSC_N); };
+    const double inSphere = spheroidMass(rho, 1.0, 1e-6 * NSC_RE, NSC_RE);
+    const double outside = simpson([&](double u) {
+                                       const double r = std::exp(u);
+                                       const double share = 1.0 - std::sqrt(1.0 - NSC_RE * NSC_RE / (r * r));
+                                       return 4.0 * units::PI * r * r * r * rho(r) * share;
+                                   },
+                                   std::log(NSC_RE), std::log(1e4 * NSC_RE), 8000);
+    std::printf("  inside Re seen in projection: %.4f of the mass\n", inSphere + outside);
+    CHECK(std::abs(inSphere + outside - 0.5) < 0.01, "a Sersic n = 2 cluster has %.4f of its mass inside Re",
+          inSphere + outside);
+
+    // At the Sun the thick disk is 0.12 of the thin one, the Juric et al. (2008) ratio McMillan fitted to
+    const Place sun = placeOf(Vector3D());
+    const Stars here = starsAt(sun);
+    std::printf("  at the Sun: R = %.0f pc; stars %.4f Msun/pc^3, thick/thin %.3f; gas %.4f Msun/pc^3\n", sun.R,
+                here.total(), here.thick / here.thin, gasDensity(sun));
+    CHECK(std::abs(sun.R - galaxy::R0_KPC * 1000.0) < 1e-9 && sun.z == 0.0, "the Sun isn't at R0 in the plane");
+    CHECK(relative(here.thick / here.thin, 0.12) < 0.1, "thick/thin at the Sun is %.3f", here.thick / here.thin);
+
+    // Dust: the extinction it gives along the plane near the Sun, for a look; the classic figure is
+    // about 2 magnitudes per kiloparsec
+    const double perKpc = 1000.0 * extinctionPerPc(sun);
+    std::printf("  extinction in the plane at the Sun: %.2f mag/kpc\n", perKpc);
+    CHECK(perKpc > 1.0 && perKpc < 3.0, "the dust dims %.2f mag/kpc at the Sun", perKpc);
+
+    // The Galactic center is the densest place, and the plane denser than above it
+    const Place center = placeOf(Vector3D(galaxy::R0_KPC * 1000.0, 0.0, 0.0));
+    CHECK(center.R < 1e-9, "the Galactic center isn't on the axis");
+    CHECK(starsAt(Place{1.0, 0.0}).total() > starsAt(Place{100.0, 0.0}).total() &&
+              starsAt(Place{100.0, 0.0}).total() > starsAt(sun).total(),
+          "the stars don't thin out from the center");
+    CHECK(starsAt(Place{sun.R, 0.0}).total() > starsAt(Place{sun.R, 1000.0}).total(), "the plane isn't the densest");
+}
+
+void testGalaxySkyLight() {
+    using namespace galaxymodel;
+    const Vector3D center = defaultCenterPc();
+    auto toward = [](double lDeg, double bDeg) {
+        const double l = lDeg * units::DEG, b = bDeg * units::DEG;
+        return Vector3D(std::cos(b) * std::cos(l), std::cos(b) * std::sin(l), std::sin(b));
+    };
+
+    // From the Sun the model is the same either side of the line to the center, l and -l
+    double worst = 0.0;
+    for (const double l : {10.0, 45.0, 90.0, 135.0})
+        for (const double b : {0.0, 5.0, 30.0})
+            worst = std::max(worst, relative(skyLight(Vector3D(), toward(-l, b), center).mean(),
+                                             skyLight(Vector3D(), toward(l, b), center).mean()));
+    CHECK(worst < 1e-9, "from the Sun, l and -l differ by %.3e", worst);
+
+    // The band against the poles, from the Sun
+    double band = 0.0, poles = 0.0, brightest = 0.0;
+    int inBand = 0, atPoles = 0;
+    for (int l = -180; l < 180; l += 10) {
+        for (const double b : {-8.0, -4.0, 0.0, 4.0, 8.0}) {
+            const double light = skyLight(Vector3D(), toward(l, b), center).mean();
+            band += light;
+            brightest = std::max(brightest, light);
+            ++inBand;
+        }
+        for (const double b : {-75.0, -60.0, 60.0, 75.0}) {
+            poles += skyLight(Vector3D(), toward(l, b), center).mean();
+            ++atPoles;
+        }
+    }
+    band /= inBand;
+    poles /= atPoles;
+    const SkyLight toCenter = skyLight(Vector3D(), toward(0.0, 0.0), center);
+    std::printf("  from the Sun: band %.1f, |b| over 60 degrees %.1f Msun/pc^2 of light, %.2f times; dust to the "
+                "center A_V = %.1f mag\n",
+                band, poles, band / poles, toCenter.extinction);
+    CHECK(band > poles, "from the Sun the band (%.1f) isn't brighter than high latitudes (%.1f)", band, poles);
+    CHECK(toCenter.extinction > 10.0, "only %.1f magnitudes of dust between the Sun and the center",
+          toCenter.extinction);
+
+    // From 50 kpc above the center, the Galaxy below outshines the empty sky above
+    const Vector3D above = center + Vector3D(0.0, 0.0, 50000.0);
+    const double down = skyLight(above, toward(0.0, -90.0), center).mean();
+    const double up = skyLight(above, toward(0.0, 90.0), center).mean();
+    std::printf("  from 50 kpc above the center: %.3e looking down, %.3e looking up\n", down, up);
+    CHECK(down > 0.0 && up < 1e-3 * down, "from above, down %.3e and up %.3e", down, up);
+
+    // From inside the nuclear star cluster, 0.005 pc (about 1,000 AU) from Sgr A*, the dimmest direction
+    // outshines the Sun's brightest by far
+    const Vector3D inside = center + Vector3D(0.005, 0.0, 0.0);
+    double dimmest = std::numeric_limits<double>::infinity();
+    for (int k = 0; k < 64; ++k) {
+        const double z = 1.0 - 2.0 * (k + 0.5) / 64.0, across = std::sqrt(1.0 - z * z), phi = 2.399963229728653 * k;
+        dimmest = std::min(dimmest, skyLight(inside, Vector3D(across * std::cos(phi), across * std::sin(phi), z), center).mean());
+    }
+    std::printf("  from 0.005 pc off Sgr A*: dimmest direction %.3e, the Sun's brightest %.3e, %.0f times\n", dimmest,
+                brightest, dimmest / brightest);
+    CHECK(dimmest > 100.0 * brightest, "near Sgr A* the dimmest direction is only %.1f times the Sun's brightest",
+          dimmest / brightest);
+}
+
 struct Test {
     const char* name;
     void (*run)();
@@ -1889,6 +2056,9 @@ const Test TESTS[] = {
     {"lense_thirring_lageos", testLenseThirringLageos},
     {"lense_thirring_orbit", testLenseThirringOrbit},
     {"lense_thirring_no_work", testLenseThirringNoWork},
+    {"galaxy_model_masses", testGalaxyModelMasses},
+    {"galaxy_model_shape", testGalaxyModelShape},
+    {"galaxy_sky_light", testGalaxySkyLight},
 };
 
 }
