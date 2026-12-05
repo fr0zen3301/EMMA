@@ -167,7 +167,7 @@ private:
     static StarFace faceFor(const NeutronStarSight::Star& star, double rsAU, const emma::Vector3D& origin,
                             double turns, const SceneFrame& frame);
 
-    // A spinning hole for the shader's traceKerr (personal/gargantua-code.md). Lengths in GM/c^2
+    // A spinning hole for the shader's traceKerr. Lengths in GM/c^2
     struct KerrPicture {
         double shortfall = 1.0;          // 1 - a, for the spin it's drawn with
         bool shifts = true;              // false: the film's look, without Doppler or gravitational shifts
@@ -191,7 +191,7 @@ private:
     // drawn. The ray tracer needs a map even then, so it gets a black one
     bool prepareSky();
     // Paints the sky as seen from observerPc into bakedSky, if it has changed enough to show since
-    // the last time (personal/sky-elsewhere-code.md)
+    // the last time
     void bakeSky(const emma::Vector3D& observerPc, bool sunIsBody);
     // The sky map both shaders read: the baked one, or black if there's none
     const sf::Texture& skyTexture() const;

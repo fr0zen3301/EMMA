@@ -5,7 +5,7 @@
 
 // Light paths round a spinning (Kerr) black hole, step for step the same as the shader's
 // (app/BlackHoleShader.hpp, traceKerr), so the tests check what it draws. Lengths are in GM/c^2, and
-// the hole spins round +z. Explained in personal/gargantua-code.md, "Stage 3".
+// the hole spins round +z.
 //
 // Space is written in Kerr-Schild coordinates x, y, z: far from the hole they're ordinary flat
 // coordinates, and at the horizon nothing in them goes wrong, so a ray can cross it. The metric is
@@ -20,7 +20,7 @@
 // stepped with the classic fourth-order Runge-Kutta method.
 //
 // Everything is a template on Real: double for the tests' exact answers, float for the shader's
-// digits. The same code runs both ways (personal/gargantua-code.md, "Templates")
+// digits. The same code runs both ways
 namespace emma::kerr {
 
 // Kept the same as the shader's KERR_STEP, KERR_MIN_STEP and KERR_STEPS

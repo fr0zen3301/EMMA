@@ -26,8 +26,7 @@ using namespace emma;
 
 namespace {
 
-// The sky, in the textures folder, made by tools/make_sky.py (personal/real-sky-code.md and
-// personal/sky-elsewhere-code.md)
+// The sky, in the textures folder
 constexpr const char* SKY_FILE = "sky.jpg";              // the whole sky from the Sun, used if the rest are missing
 constexpr const char* FAR_SKY_FILE = "sky_far.jpg";      // the sky without the stars within 100 pc
 constexpr const char* NEAR_STARS_FILE = "near_stars.csv";  // those stars, painted back from where the camera is
@@ -39,7 +38,7 @@ constexpr float BAKE_EVERY = 0.25f;       // seconds: at most this often while t
 constexpr double LOOK_WIDTH = 8192.0;     // texels across the map star_look.csv was measured on
 constexpr unsigned SPOT_SIZE = 64;        // px, the soft spot drawn for each star
 constexpr double SPOT_SIGMAS = 5.0;       // the spot reaches this many of its widths out, where it's dark
-constexpr double GAMMA = 2.2;             // light to screen values, as in make_sky.py
+constexpr double GAMMA = 2.2;             // light to screen values, as the sky image was made with
 
 constexpr int GRID_LINES = 20;     // grid lines on each side of the middle
 const sf::Color GRID_COLOR(120, 126, 165);
@@ -58,7 +57,7 @@ constexpr double NEUTRON_TRACE_FROM_PX = 3.0;     // ray trace once the star loo
 constexpr double MAGNETIC_TILT = 45.0 * units::DEG;  // between the magnetic and spin axes
 constexpr double CAP_RADIUS = 15.0 * units::DEG;     // a hot cap's angular radius
 
-// The field lines and beams, a diagram (personal/neutron-star-merger-draft.md). All drawing
+// The field lines and beams, a diagram. All drawing
 // choices: the open field lines of a real pulsar start well under 1 degree from its poles.
 // The drawn lines leave the surface at these angles from the magnetic axis, in degrees
 constexpr double FIELD_LINE_FEET[4] = {25.0, 35.0, 45.0, 60.0};
