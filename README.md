@@ -9,6 +9,7 @@ Everything runs in real units: distances in astronomical units (AU), masses in s
 - Watch the Sun, the eight planets and the Moon carry on from where they are today, or switch to Alpha Centauri A and B, a real pair of stars on an 80-year orbit.
 - Switch to Sgr A* and the S-stars. Sgr A*, the black hole at the center of the Milky Way, is a real body there, and it pulls S2, S29, S38 and S55 along the orbits the GRAVITY instrument measured. The view starts from Earth, so the orbits look the way GRAVITY sees them. S2 swings 120 AU from the hole at 7,700 km/s.
 - Watch orbits turn a little every lap, as general relativity says they should: 43 arcseconds a century for Mercury and 12 arcminutes a lap for S2. Relativity is on by default, and the Exaggerate slider multiplies it up to 100 times, enough to turn an orbit into a rosette.
+- Watch a spinning black hole drag space round with it: the orbits near it slowly turn about its spin axis, the Lense-Thirring effect, checked against the 31 milliarcseconds a year the LAGEOS satellites show round the Earth. Details in `docs/lense-thirring.md`.
 - Add a black hole of 1 to 100 billion solar masses, spinning or not. The top of the range is past TON 618, the heaviest measured. It swallows whatever touches its horizon and keeps its own name, even when what fell in was heavier.
 - Add a neutron star of 1.17 to 2.3 solar masses, 24 km across. Up close it's ray traced: light from its far side bends into view, its two hot caps turn with it, and its magnetic field lines and pulsar beams can be drawn on as a diagram. Pushed over 2.3 solar masses, it collapses into a black hole.
 - Switch to the neutron star merger: GW170817's two stars, 100 km apart. Gravitational waves drain their orbit at the rate general relativity predicts, so they spiral together in under half a second and leave a 2.73 solar-mass black hole. Both stars are ray traced in one picture, and the one coming toward you looks brighter.
@@ -132,6 +133,16 @@ For a light body around a heavy one, this is Nobili & Roxburgh's (1986) potentia
 
 The Exaggerate slider multiplies the potential. GRAVITY's fits scale their relativistic terms by a similar factor, f_SP, and their four-star fit gives 0.997 ± 0.144. Above 64 bodies the extra pull acts only between pairs that include one of the 16 heaviest bodies, which keeps the cost from going back up to N². Details in `docs/relativity.md`.
 
+### Frame dragging
+
+A spinning black hole drags space round with it. EMMA adds the pull this gives a light body near it, from the IERS Conventions (2010):
+
+```
+a = 2 G M / (c² r³) [ 3/r² (r × v)(r · j) + v × j ]
+```
+
+where j = a* G M / c is the hole's angular momentum per unit mass, along its spin axis. The pull is square to the body's velocity, so it does no work: it turns an orbit's plane about the spin axis at 2 G J / (c² a³ (1 − e²)^(3/2)), Lense and Thirring's rate, and turns its pericenter backward. The hole feels the opposite pull, so momentum is kept. It scales with the Exaggerate slider and goes off with relativity. Only black holes drag, and EMMA's Sgr A* doesn't spin. Details in `docs/lense-thirring.md`.
+
 ### Gravitational waves
 
 Two masses in orbit send out gravitational waves, and the waves carry the orbit's energy away. EMMA adds the pull that does this, the leading (2.5 post-Newtonian) radiation-reaction term in harmonic coordinates, between every pair. On a circular orbit it takes energy away at exactly the rate Peters (1964) worked out, so a pair 100 km apart with GW170817's masses touches 0.4 s later. From 24 Hz, where LIGO started hearing GW170817, Peters' formula gives 102 s; LIGO heard about 100. The pull depends on the bodies' speeds, so Verlet guesses each speed at the end of a piece while it works out the new pull, and IAS15 moves the speeds along its curve. The energy the waves carry off is added up after every piece and counted back into the drift readout. For the planets the effect is far too small to see: Peters' formula gives Mercury about 10²² years to spiral into the Sun.
@@ -193,13 +204,13 @@ The background is the real sky, from `textures/sky.jpg`: NASA's Deep Star Maps 2
 ## Accuracy and limits
 
 - A body you add starts on the grid, the plane parallel to the ecliptic through the point the camera looks at, and its launch velocity lies in that plane. In the galaxy view, where the grid is the Galactic plane, it starts on the ecliptic through that point instead, drawn faintly while you place it. When you look at the plane edge-on there is nothing to click on, so turn the view first.
-- Gravity is Newtonian plus general relativity's periastron precession, which turns Mercury's orbit 43 arcseconds a century and S2's 12 arcminutes a lap. Relativity's other effects are left out, including its small change to orbital periods, the redshift of S2's light, and the dragging of space around a spinning hole.
+- Gravity is Newtonian plus general relativity's periastron precession, which turns Mercury's orbit 43 arcseconds a century and S2's 12 arcminutes a lap. Relativity's other effects are left out, including its small change to orbital periods and the redshift of S2's light. The dragging of space is there only round spinning black holes.
 - Offline, the planets start from mean Keplerian elements, good to a fraction of a degree around the year 2000.
 - The galaxy view moves the Sun on a circle around the Galactic center. The Sun's small drifts toward the center and out of the Galactic plane stay straight lines, though they are really slow oscillations tens of millions of years long.
 - With Verlet, a split step isn't symplectic, so each close pass leaves a small permanent offset in the energy drift. The planets and the Moon never need split steps. IAS15 isn't symplectic either, but its error through a close pass is far smaller.
 - Merges are perfectly inelastic (the two bodies stick together), so they lower the total energy. The drift readout starts from a new baseline whenever bodies are added, merged or loaded.
 - In the solar system, Sgr A* is drawn but not simulated, so it pulls on nothing. Its pull would be almost the same on every body there and would only move the system as a whole, which the galaxy view already shows. In the Sgr A* and S-stars preset it's a real body. Neither version spins, though the EHT's results suggest the real one does, and its gas is a simple model of the right shape, not a simulation. The thin disk is an illustration: Sgr A* doesn't have one.
-- A black hole's spin sets its horizon and, up close, its picture. It doesn't drag nearby orbits round with it: Lense-Thirring precession is left out.
+- A spinning black hole drags orbits with the leading-order pull for a light body near it. The hole's own spin doesn't change in return, so the angular momentum readout drifts a little when it drags something heavy. A hole from the Add tab spins about the grid's pole, so clicked orbits lie in its equator, where the drag can't turn the plane (`docs/lense-thirring.md`).
 - Gravitational waves are the leading-order term only, so their pull is rough in the last orbits before two neutron stars touch. The stars aren't stretched by each other's tides, and a merger leaves a black hole straight away: no matter thrown out, no short-lived heavier neutron star, and no spin.
 - Two neutron stars in one ray-traced picture are approximate between them: no exact formula for light near two masses exists, so each ray adds both stars' pulls, exact near each star on its own. The picture is frozen while light crosses it.
 - The sky is the one seen from the Sun, in every scene. In the Alpha Centauri, Sgr A*, merger and quasar scenes the real sky would look different, and from kiloparsecs away the Milky Way's band shouldn't surround the camera. Glowing gas comes only from the H-alpha map, so blue reflection nebulae are missing.
@@ -278,6 +289,7 @@ The tests build along with EMMA. The physics tests link only the engine and don'
 - along a spinning hole's light paths H stays 0; without spin the traced shadow's edge is at √27 GM/c²; with spin the traced edges land on the photon orbits' impact parameters, which the edge formula gives as 2 and 7 at the maximum (Bardeen 1973; Teo 2003)
 - a thin disk round a spinning hole is dark inside its innermost stable orbit, matches Page and Thorne's integral to 10⁻⁶, falls as 3/(2r³) far out, and shifts light exactly as the old tracer does round a hole that doesn't spin
 - at the drawn spin, 0.9999, the shadow's flattened edge is under half a pixel from the maximum's, floats put it where doubles do, and with the shader's 2400 steps it's drawn within a pixel of Thorne's
+- frame dragging turns LAGEOS's node 30.6 milliarcseconds a year and its pericenter 31.4, against the published 31 and 31.6, and the pull, followed for 128 orbits, gives the same node rate within 1%; round a hole of 4.3 million Suns at spin 0.9, a tilted star's node turns at Lense and Thirring's rate for its orbit within 1%, and stays put without spin or in the equator; the pull does no work, and a pair keeps its momentum
 - the calendar reads dates correctly, and the Horizons code reads tables, JSON replies and error messages
 - the clock keeps the chosen speed, pauses and steps, and lands on the right moment in real time
 
@@ -311,8 +323,9 @@ EMMA has two parts. The engine, in `engine/`, is built as the `emma_core` librar
 |------|------|
 | `Simulation.hpp` / `Simulation.cpp` | Ties the parts below together for the app: loading, stepping, adding bodies and black holes, switching integrators and relativity, and queries like the dominant body, circular velocity and the predicted path |
 | `World.hpp` / `World.cpp` | The bodies and where the system is in time, plus trails, kinetic energy and angular momentum |
-| `Gravity.hpp` / `Gravity.cpp` | The force: exact pairwise sum or Barnes-Hut, plus general relativity's precession term and gravitational waves' pull, the potential energy that matches it, and the power the waves carry off |
+| `Gravity.hpp` / `Gravity.cpp` | The force: exact pairwise sum or Barnes-Hut, plus general relativity's precession term, frame dragging round spinning holes and gravitational waves' pull, the potential energy that matches it, and the power the waves carry off |
 | `GravitationalWaves.hpp` | The waves' pull on a pair, and Peters' formulas for how fast an orbit shrinks |
+| `FrameDragging.hpp` | Frame dragging round a spinning mass: its pull on a light body, and how fast it turns an orbit's node and pericenter |
 | `NeutronStar.hpp` | Neutron stars' radius and masses, each with its sources, and the light cylinder, polar cap and dipole field lines |
 | `Integrator.hpp` | The interface every integrator implements, so `Simulation` can swap them |
 | `VerletIntegrator.hpp` / `VerletIntegrator.cpp` | Velocity Verlet, split into pieces through close passes |
@@ -379,6 +392,7 @@ EMMA has two parts. The engine, in `engine/`, is built as the `emma_core` librar
 - Sgr A*'s position on the sky: M. J. Reid & A. Brunthaler (2004), ApJ 616, 872.
 - The potential that turns orbits the way general relativity does: A. M. Nobili & I. W. Roxburgh (1986), IAU Symposium 114, 105.
 - The most a black hole spins up, 0.998: K. S. Thorne (1974), ApJ 191, 507.
+- Frame dragging: J. Lense & H. Thirring (1918), Physikalische Zeitschrift 19, 156, and the pull from G. Petit & B. Luzum (eds.), IERS Conventions (2010), IERS Technical Note 36, equation 10.12. LAGEOS's rates and their measurement: I. Ciufolini & E. C. Pavlis (2004), Nature 431, 958. The rest are listed in `docs/lense-thirring.md`.
 - The thin disk's temperature profile: N. I. Shakura & R. A. Sunyaev (1973), A&A 24, 337. The idea of tracing light rays with a central force: R. Antonelli, *Starless*, https://rantonels.github.io/starless/.
 - Neutron stars' radius and masses: Miller et al. (2021), Raaijmakers et al. (2021), Choudhury et al. (2024), Huth et al. (2022), Fan et al. (2024), Romani et al. (2025) and Martinez et al. (2015), as listed in `NeutronStar.hpp`.
 - GW170817's masses: LIGO and Virgo, GWTC-1 (2019), Physical Review X 9, 031040, and Physical Review X 9, 011001. Its signal from 24 Hz and the orbit at 200 Hz: B. P. Abbott et al. (2017), PRL 119, 161101, and ApJL 848, L12.

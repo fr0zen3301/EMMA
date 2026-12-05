@@ -1,5 +1,6 @@
 #include "emma/Gravity.hpp"
 #include "emma/Constants.hpp"
+#include "emma/FrameDragging.hpp"
 #include "emma/GravitationalWaves.hpp"
 #include <algorithm>
 #include <cmath>
@@ -35,6 +36,23 @@ void Gravity::accelerate(std::vector<Body>& bodies) {
         b.acceleration -= pull * (a.mass / total);
     };
 
+    // Frame dragging round a spinning black hole: its pull on the other body, scaled like the
+    // relativity term, and the opposite on the hole, so the pair's momentum doesn't change. It's square
+    // to their relative motion, so it does no work (docs/lense-thirring.md)
+    auto dragBy = [this](Body& hole, Body& other, double soft2) {
+        if (!hole.isBlackHole() || hole.spin == 0.0 || hole.mass <= 0.0) return;
+        const Vector3D j = framedrag::holeSpinPerMass(hole.mass, hole.spin, hole.spinAxis);
+        const Vector3D pull = framedrag::pull(other.position - hole.position, other.velocity - hole.velocity,
+                                              units::G * hole.mass, j, units::SPEED_OF_LIGHT, soft2) *
+                              relativity;
+        other.acceleration += pull;
+        hole.acceleration -= pull * (other.mass / hole.mass);
+    };
+    auto drag = [&dragBy](Body& a, Body& b, double soft2) {
+        dragBy(a, b, soft2);
+        dragBy(b, a, soft2);
+    };
+
     if (n <= DIRECT_LIMIT) {
         // Each pair pulls on both bodies equally (Newton's third law), softened by its own length
         for (Body& b : bodies) b.acceleration = Vector3D();
@@ -48,6 +66,7 @@ void Gravity::accelerate(std::vector<Body>& bodies) {
                 bodies[i].acceleration += d * (s * bodies[j].mass);
                 bodies[j].acceleration -= d * (s * bodies[i].mass);
                 waves(bodies[i], bodies[j], soft2);
+                if (gr != 0.0) drag(bodies[i], bodies[j], soft2);
             }
         }
         return;
@@ -70,6 +89,7 @@ void Gravity::accelerate(std::vector<Body>& bodies) {
                 const double s = gr * (bodies[h].mass + bodies[i].mass) / (r2 * r2);
                 bodies[h].acceleration += d * (s * bodies[i].mass);
                 bodies[i].acceleration -= d * (s * bodies[h].mass);
+                drag(bodies[h], bodies[i], eps2);
             }
             waves(bodies[h], bodies[i], eps2);
         }

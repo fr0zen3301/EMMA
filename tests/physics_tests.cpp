@@ -7,6 +7,7 @@
 #include "emma/Calendar.hpp"
 #include "emma/Clock.hpp"
 #include "emma/Constants.hpp"
+#include "emma/FrameDragging.hpp"
 #include "emma/Galaxy.hpp"
 #include "emma/GravitationalWaves.hpp"
 #include "emma/Gravity.hpp"
@@ -1678,6 +1679,155 @@ void testKerrSpinCap() {
     CHECK(drawnAt > kerr::innermostStableOrbit(d), "Miller's planet is drawn inside the innermost stable orbit");
 }
 
+// The longitude of an orbit's ascending node on the plane square to axis (unit length, along z here):
+// the angle of axis x L, the line where the orbit crosses that plane going up
+double ascendingNode(const Vector3D& r, const Vector3D& v) {
+    const Vector3D l = r.cross(v);
+    return std::atan2(l.x, -l.y);
+}
+
+void testLenseThirringLageos() {
+    // LAGEOS round the spinning Earth: a = 12,270 km, e = 0.0045, i = 110 degrees (Ciufolini 1986, as quoted
+    // in arXiv gr-qc/0210065). Earth's GM and its angular momentum per unit mass, 9.8e8 m^2/s, from the IERS
+    // Conventions (2010). SI throughout: the formulas take any units that match
+    constexpr double GM = 3.986004418e14, J = 9.8e8, C = 299792458.0, A = 12270e3, E = 0.0045;
+    constexpr double TILT = 110.0 * units::DEG;
+    constexpr double MAS_PER_RAD = 180.0 / units::PI * 3600e3;
+    constexpr double SECONDS_PER_YEAR = units::DAYS_PER_YEAR * units::SECONDS_PER_DAY;
+    const double node = framedrag::nodeRate(GM, J, A, E, C) * SECONDS_PER_YEAR * MAS_PER_RAD;
+    const double pericenter =
+        framedrag::pericenterRate(GM, J, A, E, std::cos(TILT), C) * SECONDS_PER_YEAR * MAS_PER_RAD;
+    std::printf("  LAGEOS: node %.2f mas/yr (published 31), pericenter %.2f mas/yr (published 31.6)\n", node,
+                pericenter);
+    CHECK(relative(node, 31.0) < 0.02, "the node turns %.2f mas/yr, published 31", node);
+    CHECK(relative(pericenter, 31.6) < 0.02, "the pericenter turns %.2f mas/yr, published 31.6", pericenter);
+
+    // The pull itself gives that node rate: follow LAGEOS for 20 days with Newton's pull and the drag, by
+    // fourth-order Runge-Kutta, and compare the node averaged over the first and the last orbit. Earth spins
+    // about z; LAGEOS starts at its ascending node, on the x axis, at pericenter
+    const Vector3D spin(0.0, 0.0, J);
+    auto accel = [&](const Vector3D& r, const Vector3D& v) {
+        const double r2 = r.lengthSquared();
+        return r * (-GM / (r2 * std::sqrt(r2))) + framedrag::pull(r, v, GM, spin, C);
+    };
+    const double rp = A * (1.0 - E);
+    const double vp = std::sqrt(GM * (1.0 + E) / rp);
+    Vector3D r(rp, 0.0, 0.0), v(0.0, vp * std::cos(TILT), vp * std::sin(TILT));
+    const double period = 2.0 * units::PI * std::sqrt(A * A * A / GM);
+    constexpr int PER_ORBIT = 1000, ORBITS = 128;
+    const double h = period / PER_ORBIT;
+    double first = 0.0, last = 0.0;
+    for (int k = 0; k < ORBITS * PER_ORBIT; ++k) {
+        const Vector3D a1 = accel(r, v);
+        const Vector3D a2 = accel(r + v * (0.5 * h), v + a1 * (0.5 * h));
+        const Vector3D a3 = accel(r + (v + a1 * (0.5 * h)) * (0.5 * h), v + a2 * (0.5 * h));
+        const Vector3D a4 = accel(r + (v + a2 * (0.5 * h)) * h, v + a3 * h);
+        r += (v + (a1 + a2 + a3) * (h / 6.0)) * h;
+        v += (a1 + a2 * 2.0 + a3 * 2.0 + a4) * (h / 6.0);
+        if (k < PER_ORBIT) first += ascendingNode(r, v) / PER_ORBIT;
+        if (k >= (ORBITS - 1) * PER_ORBIT) last += ascendingNode(r, v) / PER_ORBIT;
+    }
+    const double followed = (last - first) / ((ORBITS - 1) * period) * SECONDS_PER_YEAR * MAS_PER_RAD;
+    std::printf("  followed for %d orbits: the node turns %.2f mas/yr\n", ORBITS, followed);
+    CHECK(relative(followed, node) < 0.01, "followed, the node turns %.2f mas/yr, the formula says %.2f", followed,
+          node);
+}
+
+void testLenseThirringOrbit() {
+    // A star round a spinning hole of 4.3 million Suns, through Gravity and Verlet as the app runs them:
+    // a = 100 AU, e = 0.5, tilted 60 degrees to the hole's equator. Its node should turn at Lense and
+    // Thirring's rate, and an orbit in the equator, or round a hole that doesn't spin, shouldn't tilt
+    constexpr double MASS = 4.3e6, SPIN = 0.9, A = 100.0, E = 0.5;
+    const double gm = units::G * MASS;
+    const double period = 2.0 * units::PI * std::sqrt(A * A * A / gm);
+    constexpr int PER_ORBIT = 400, ORBITS = 20;
+
+    // Runs a star started at pericenter on the x axis, tilted by tilt about x, round a hole spinning at
+    // spin about z, and returns the node averaged over the first and the last orbit, how far the orbit's
+    // axis moved off z at the end, and its farthest distance. Relativity's extra pull makes the orbit a
+    // little smaller than Newton's a = 100 AU for the same start, about 1%, and the drag goes as 1/a^3,
+    // so the check uses the orbit's own size: from its pericenter, where it starts, and its apocenter
+    struct Run {
+        double first = 0.0, last = 0.0, offAxis = 0.0, farthest = 0.0;
+    };
+    auto run = [&](double spin, double tilt) {
+        World world;
+        world.bodies.push_back(Body::blackHole("hole", "", MASS, spin, Vector3D(0.0, 0.0, 1.0), Vector3D(),
+                                               Vector3D()));
+        const double rp = A * (1.0 - E);
+        const double vp = std::sqrt(gm * (1.0 + E) / rp);
+        world.bodies.push_back(Body("star", "", 0.0, 1e-9, Rgb{}, Vector3D(rp, 0.0, 0.0),
+                                    Vector3D(0.0, vp * std::cos(tilt), vp * std::sin(tilt))));
+        Gravity gravity;
+        VerletIntegrator verlet;
+        Run out;
+        for (int k = 0; k < ORBITS * PER_ORBIT; ++k) {
+            verlet.step(world, gravity, period / PER_ORBIT, {});
+            const Body& star = world.bodies[1];
+            const Vector3D r = star.position - world.bodies[0].position;
+            const Vector3D v = star.velocity - world.bodies[0].velocity;
+            if (tilt != 0.0) {
+                if (k < PER_ORBIT) out.first += ascendingNode(r, v) / PER_ORBIT;
+                if (k >= (ORBITS - 1) * PER_ORBIT) out.last += ascendingNode(r, v) / PER_ORBIT;
+            }
+            const Vector3D l = r.cross(v).normalized();
+            out.offAxis = std::sqrt(l.x * l.x + l.y * l.y);
+            out.farthest = std::max(out.farthest, r.magnitude());
+        }
+        return out;
+    };
+
+    const Run tilted = run(SPIN, 60.0 * units::DEG);
+    const double j = SPIN * gm / units::SPEED_OF_LIGHT;
+    const double nearest = A * (1.0 - E);
+    const double a = 0.5 * (nearest + tilted.farthest);
+    const double e = (tilted.farthest - nearest) / (tilted.farthest + nearest);
+    // Per stretch of Newton's period, which is how the laps above were counted
+    const double expected = framedrag::nodeRate(gm, j, a, e, units::SPEED_OF_LIGHT) * period;
+    const double newtons = framedrag::nodeRate(gm, j, A, E, units::SPEED_OF_LIGHT) * period;
+    const double measured = (tilted.last - tilted.first) / (ORBITS - 1);
+    std::printf("  orbit: a = %.3f AU, e = %.4f; node: %.4e rad a lap, Lense and Thirring's %.4e (%.4e for Newton's "
+                "a and e)\n",
+                a, e, measured, expected, newtons);
+    CHECK(relative(measured, expected) < 0.01, "the node turns %.4e rad a lap, the formula says %.4e", measured,
+          expected);
+
+    const Run still = run(0.0, 60.0 * units::DEG);
+    CHECK(std::abs(still.last - still.first) < 1e-10, "without spin the node moved %.3e rad",
+          still.last - still.first);
+
+    const Run equator = run(SPIN, 0.0);
+    CHECK(equator.offAxis < 1e-12, "an orbit in the hole's equator tilted %.3e rad", equator.offAxis);
+}
+
+void testLenseThirringNoWork() {
+    // The pull is square to the relative velocity, so it never does work, for any position, velocity and
+    // spin direction
+    std::mt19937 rng(2026);
+    std::uniform_real_distribution<double> u(-1.0, 1.0);
+    double worst = 0.0;
+    for (int k = 0; k < 1000; ++k) {
+        const Vector3D r(u(rng), u(rng), u(rng)), v(u(rng), u(rng), u(rng)), j(u(rng), u(rng), u(rng));
+        const Vector3D p = framedrag::pull(r * 100.0, v * 0.1, 1.0, j, units::SPEED_OF_LIGHT);
+        if (p.magnitude() > 0.0) worst = std::max(worst, std::abs(p.dot(v)) / (p.magnitude() * v.magnitude()));
+    }
+    CHECK(worst < 1e-12, "the pull's share along the velocity reaches %.3e", worst);
+
+    // In Gravity the hole feels the opposite pull, so a pair's momentum stays the same: with the
+    // relativity terms on, the total of m a is still zero
+    std::vector<Body> bodies;
+    bodies.push_back(Body::blackHole("hole", "", 1e6, 0.998, Vector3D(0.3, -0.2, 0.9).normalized(), Vector3D(),
+                                     Vector3D(0.01, 0.0, 0.0)));
+    bodies.push_back(Body("star", "", 3.0, 1e-3, Rgb{}, Vector3D(40.0, 10.0, -5.0), Vector3D(-2.0, 15.0, 4.0)));
+    Gravity gravity;
+    gravity.relativity = 100.0;
+    gravity.accelerate(bodies);
+    const Vector3D total = bodies[0].acceleration * bodies[0].mass + bodies[1].acceleration * bodies[1].mass;
+    const double scale = (bodies[1].acceleration * bodies[1].mass).magnitude();
+    CHECK(total.magnitude() < 1e-12 * scale, "the pair's momentum changes at %.3e of the pull",
+          total.magnitude() / scale);
+}
+
 struct Test {
     const char* name;
     void (*run)();
@@ -1736,6 +1886,9 @@ const Test TESTS[] = {
     {"kerr_light", testKerrLight},
     {"kerr_disk", testKerrDisk},
     {"kerr_spin_cap", testKerrSpinCap},
+    {"lense_thirring_lageos", testLenseThirringLageos},
+    {"lense_thirring_orbit", testLenseThirringOrbit},
+    {"lense_thirring_no_work", testLenseThirringNoWork},
 };
 
 }

@@ -10,8 +10,9 @@ namespace emma {
 
 // Newton's gravity: exact for up to DIRECT_LIMIT bodies, a Barnes-Hut tree above that.
 // Plus general relativity's main effect: orbits slowly turn, a little each lap
-// (43" a century for Mercury). See docs/relativity.md. And the pull of gravitational waves,
-// which drains tight orbits until the bodies merge
+// (43" a century for Mercury). See docs/relativity.md. Frame dragging round spinning black holes
+// (docs/lense-thirring.md). And the pull of gravitational waves, which drains tight orbits until
+// the bodies merge
 class Gravity {
 public:
     static constexpr double SOFTENING = 1e-7;        // AU (15 km): stops the force blowing up at zero distance
@@ -27,7 +28,8 @@ public:
     static constexpr double RELATIVITY_PULL =
         6.0 * units::G * units::G / (units::SPEED_OF_LIGHT * units::SPEED_OF_LIGHT);
 
-    // 0 = Newton only, 1 = real relativity, more = exaggerated so it shows on screen
+    // 0 = Newton only, 1 = real relativity, more = exaggerated so it shows on screen. Scales frame
+    // dragging too
     double relativity = 1.0;
     // 0 = no gravitational waves, 1 = real, more = exaggerated so a wider pair spirals in
     double radiation = 1.0;
