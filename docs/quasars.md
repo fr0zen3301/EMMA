@@ -1,6 +1,6 @@
 # Quasars
 
-This document explains what a quasar is, what makes it shine, why its jet looks one-sided and faster than light, and how EMMA shows 3C 273, the first quasar found. The code is in `personal/quasars-code.md`. Pick Quasar 3C 273 in the system list: the black hole sits in the middle, and 48 gas clouds orbit it the way the GRAVITY instrument saw them. Go to 3C 273 in the Black holes tab to see its disk and its jet up close, ray traced.
+This document explains what a quasar is, what makes it shine, why its jet looks one-sided and faster than light, and how EMMA shows 3C 273, the first quasar found. Pick Quasar 3C 273 in the system list: the black hole sits in the middle, and 48 gas clouds orbit it the way the GRAVITY instrument saw them. Go to 3C 273 in the Black holes tab to see its disk and its jet up close, ray traced.
 
 ## 1. What a quasar is and why EMMA has one
 

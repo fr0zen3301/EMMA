@@ -1,6 +1,6 @@
 # General relativity, black holes as bodies, and the S-stars
 
-This document explains what relativity is and why it makes orbits turn, what a black hole needs to be a body in a simulation, and how astronomers measure the stars that orbit Sgr A*. Then it covers the problems that shaped how EMMA adds all three. The code is in `personal/relativity-code.md`. `black-hole.md` explains what a black hole is and how EMMA ray traces one; this document builds on it.
+This document explains what relativity is and why it makes orbits turn, what a black hole needs to be a body in a simulation, and how astronomers measure the stars that orbit Sgr A*. Then it covers the problems that shaped how EMMA adds all three. `black-hole.md` explains what a black hole is and how EMMA ray traces one; this document builds on it.
 
 ## 1. Relativity, black holes and the S-stars: what they are and why we need them
 

@@ -2,8 +2,7 @@
 
 // The GPU program that draws the background sky: each pixel's direction, in Galactic
 // coordinates, looks up textures/sky.jpg. The ray tracer reads the same map the same way, in
-// BlackHoleShader.hpp. Written for GLSL 1.10, the version SFML uses.
-// Theory: personal/real-sky-draft.md
+// BlackHoleShader.hpp. Written for GLSL 1.10, the version SFML uses
 inline constexpr const char* SKY_SHADER = R"(
 uniform vec2 uCenter;       // the middle of the view, in window pixels from the bottom left
 uniform float uFocal;       // focal length, in pixels

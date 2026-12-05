@@ -1,6 +1,6 @@
 # The big-scale view
 
-This document explains how far the Galaxy's distances reach and how they're measured, and the problems that came with fitting the solar system and the Galactic center into one picture at their true distances. The code is in `personal/big-scale-view-code.md`. Nothing in the picture is drawn closer than it really is: the Galactic center is 8.15 kpc away, about 1.68 billion AU, and the camera can back out to about 48 kpc. `galaxy-view.md` explains the Sun's path around the Galactic center, and `black-hole.md` explains Sgr A*, the black hole there.
+This document explains how far the Galaxy's distances reach and how they're measured, and the problems that came with fitting the solar system and the Galactic center into one picture at their true distances. Nothing in the picture is drawn closer than it really is: the Galactic center is 8.15 kpc away, about 1.68 billion AU, and the camera can back out to about 48 kpc. `galaxy-view.md` explains the Sun's path around the Galactic center, and `black-hole.md` explains Sgr A*, the black hole there.
 
 ## 1. Galactic distances: what they are and why we need them
 

@@ -1,6 +1,6 @@
 # Sgr A*, the black hole at the Galactic center
 
-This document explains what a black hole is and what you see when you look at one, and the problems that shaped how EMMA draws it. The code is in `personal/black-hole-code.md`. The black hole in EMMA is Sagittarius A* (Sgr A*, said "Sagittarius A-star"), at the center of the Milky Way, 8.15 kpc from the Sun. It has about 4.3 million times the Sun's mass. `relativity.md` explains how EMMA turns black holes into bodies that pull, and the preset with the stars that orbit Sgr A*.
+This document explains what a black hole is and what you see when you look at one, and the problems that shaped how EMMA draws it. The black hole in EMMA is Sagittarius A* (Sgr A*, said "Sagittarius A-star"), at the center of the Milky Way, 8.15 kpc from the Sun. It has about 4.3 million times the Sun's mass. `relativity.md` explains how EMMA turns black holes into bodies that pull, and the preset with the stars that orbit Sgr A*.
 
 ## 1. Black holes: what they are and why we need them
 

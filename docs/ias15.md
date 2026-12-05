@@ -1,6 +1,6 @@
 # IAS15: the accurate integrator
 
-This document explains IAS15, EMMA's second integrator: what it is, how it works and why EMMA needs it, and the problems that shaped how I set it up. The C++ is in `personal/ias15-code.md`. IAS15 (Rein & Spiegel 2015) is built for accuracy: its errors stay near the rounding limit of a double, about 16 digits. It plugs into the same job description as Verlet (`integrator-interface.md`), and `energy-drift.md` compares the two.
+This document explains IAS15, EMMA's second integrator: what it is, how it works and why EMMA needs it, and the problems that shaped how I set it up. IAS15 (Rein & Spiegel 2015) is built for accuracy: its errors stay near the rounding limit of a double, about 16 digits. It plugs into the same job description as Verlet (`integrator-interface.md`), and `energy-drift.md` compares the two.
 
 ## 1. IAS15: what it is and why we need it
 

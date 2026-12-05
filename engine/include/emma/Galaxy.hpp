@@ -35,7 +35,7 @@ inline double apparentMagnitude(double absMag, double distancePc) {
 
 // How much of the sky image, the sky seen from the Sun, still shows distancePc parsecs from the
 // Sun: all of it within 100 pc, none past 900 pc, the thick disk's scale height (Juric et al.
-// 2008), on a smooth curve between (personal/sky-elsewhere-draft.md)
+// 2008), on a smooth curve between
 constexpr double SKY_IMAGE_FULL_PC = 100.0;
 constexpr double SKY_IMAGE_GONE_PC = 900.0;
 inline double skyImageShare(double distancePc) {

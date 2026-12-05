@@ -86,7 +86,7 @@ public:
         if (isNeutronStar()) return describeNeutronStar();
         return isBlackHole() ? describeBlackHole(mass) : describe(mass);
     }
-    // What it's made of, by mass. Empty for kinds that don't have it yet (personal/composition-draft.md)
+    // What it's made of, by mass. Empty for kinds that don't have it yet
     std::string composition() const;
     // Its layers, one per line. Empty for kinds that don't have them yet
     std::string structure() const;

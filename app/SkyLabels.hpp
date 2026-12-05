@@ -2,8 +2,7 @@
 
 // Named things on the background sky, for "Names on the sky". Each position is right ascension
 // and declination (J2000), the way catalogs list them; galaxy::skyDirection turns it into a
-// Galactic direction, the same rotation the sky image went through. Theory and decisions:
-// personal/real-sky-draft.md
+// Galactic direction, the same rotation the sky image went through
 namespace skylabels {
 
 // Right ascension in degrees, from hours, minutes and seconds

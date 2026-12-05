@@ -43,7 +43,7 @@ struct Scenario {
     Vector3D lookDirection;          // which way the camera should look; zero for any
     double timeScale = 30.0;         // simulated days per real second
     // Where the scene is: its origin's position from the Sun, in Galactic coordinates and parsecs.
-    // The sky is seen from there (personal/sky-elsewhere-draft.md)
+    // The sky is seen from there
     Vector3D placePc;
 };
 

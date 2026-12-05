@@ -4,8 +4,7 @@
 #include <cmath>
 
 // Gravitational waves from a pair of bodies: the pull that drains their orbit, and Peters'
-// formulas for how fast it shrinks. Units are EMMA's: AU, Msun and days.
-// Theory in personal/neutron-star-merger-draft.md (docs/neutron-star-merger.md once reviewed)
+// formulas for how fast it shrinks. Units are EMMA's: AU, Msun and days
 namespace emma::gw {
 
 // The speed of light to the fifth power, which sets how weak the waves' pull is

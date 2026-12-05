@@ -1,6 +1,6 @@
 # The 3D camera
 
-This document explains how a 3D camera turns positions in space into pixels on the screen, and pixels back into positions so a click can land somewhere, and the problems that shaped EMMA's camera. The code is in `personal/3d-camera-code.md`. Everything the camera does comes down to two directions:
+This document explains how a 3D camera turns positions in space into pixels on the screen, and pixels back into positions so a click can land somewhere, and the problems that shaped EMMA's camera. Everything the camera does comes down to two directions:
 
 ```
 point → pixel   (projection)   to draw anything

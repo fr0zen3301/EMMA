@@ -11,7 +11,7 @@ namespace emma {
 // Newton's gravity: exact for up to DIRECT_LIMIT bodies, a Barnes-Hut tree above that.
 // Plus general relativity's main effect: orbits slowly turn, a little each lap
 // (43" a century for Mercury). See docs/relativity.md. And the pull of gravitational waves,
-// which drains tight orbits until the bodies merge (personal/neutron-star-merger-draft.md)
+// which drains tight orbits until the bodies merge
 class Gravity {
 public:
     static constexpr double SOFTENING = 1e-7;        // AU (15 km): stops the force blowing up at zero distance

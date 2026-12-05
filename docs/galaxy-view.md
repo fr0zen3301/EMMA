@@ -1,6 +1,6 @@
 # The galaxy view
 
-This document explains how the solar system moves through the Milky Way and how EMMA shows it, and the problems that shaped the galaxy view. The code is in `personal/galaxy-view-code.md`. Tick Galaxy view in the View tab: the picture turns so the grid becomes the plane of the Galaxy, the camera rides along with the Sun, and every planet's trail stretches out into a long helix behind it. A slider sets how fast the Sun moves, from 0 up to 300 km/s, with the real value, 247 km/s, one click away.
+This document explains how the solar system moves through the Milky Way and how EMMA shows it, and the problems that shaped the galaxy view. Tick Galaxy view in the View tab: the picture turns so the grid becomes the plane of the Galaxy, the camera rides along with the Sun, and every planet's trail stretches out into a long helix behind it. A slider sets how fast the Sun moves, from 0 up to 300 km/s, with the real value, 247 km/s, one click away.
 
 The whole feature rests on one line:
 

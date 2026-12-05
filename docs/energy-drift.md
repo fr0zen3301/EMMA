@@ -1,6 +1,6 @@
 # Energy drift: how EMMA checks its own accuracy
 
-This document explains how EMMA can tell how accurate it is without knowing the right answer, and the problems that shaped how it measures that. The code is in `personal/energy-drift-code.md`. In real gravity a system's total energy never changes, so EMMA adds up the energy of all its bodies and watches how far that total moves as the simulation runs. Any change is a mistake the integrator made, and the size of the change shows how big the mistakes are. That change, as a fraction of the starting energy, is the energy drift.
+This document explains how EMMA can tell how accurate it is without knowing the right answer, and the problems that shaped how it measures that. In real gravity a system's total energy never changes, so EMMA adds up the energy of all its bodies and watches how far that total moves as the simulation runs. Any change is a mistake the integrator made, and the size of the change shows how big the mistakes are. That change, as a fraction of the starting energy, is the energy drift.
 
 | Ten years of the solar system | Verlet | IAS15 |
 |---|---|---|

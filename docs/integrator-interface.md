@@ -1,6 +1,6 @@
 # Integrators: how EMMA moves time forward
 
-This document explains what an integrator is and why a simulation needs one, and the problems that shaped how EMMA's two integrators fit together. The C++, including inheritance and virtual functions explained from the beginning, is in `personal/integrator-interface-code.md`. The two integrators themselves are explained in `energy-drift.md`, which compares how accurate they are, and `ias15.md`, which explains how IAS15 works.
+This document explains what an integrator is and why a simulation needs one, and the problems that shaped how EMMA's two integrators fit together. The two integrators themselves are explained in `energy-drift.md`, which compares how accurate they are, and `ias15.md`, which explains how IAS15 works.
 
 ## 1. Integrators: what they are and why we need them
 

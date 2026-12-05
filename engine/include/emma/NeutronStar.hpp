@@ -48,7 +48,7 @@ inline Vector3D fieldLinePoint(const Vector3D& axis, const Vector3D& across, dou
 }
 
 // ---------------------------------------------------------------------------- Tides
-// How far a companion stretches a neutron star (personal/neutron-star-tides-draft.md)
+// How far a companion stretches a neutron star
 
 // A neutron star's compactness, C = G M / (R c^2), at EMMA's 12 km. 0.1723 at 1.4 Msun
 constexpr double compactness(double massSolar) {

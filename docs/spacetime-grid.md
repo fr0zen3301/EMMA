@@ -1,6 +1,6 @@
 # The spacetime grid
 
-This document explains what spacetime is, why clocks running slow near a mass is what holds orbits together, and what a picture of it can and can't show. Then it covers the problems that shaped EMMA's bent grid. The code is in `personal/spacetime-grid-code.md`. Tick Bend the grid in the View tab and the flat grid becomes a sheet with a dip under every mass. It builds on `relativity.md`, which explains what relativity is.
+This document explains what spacetime is, why clocks running slow near a mass is what holds orbits together, and what a picture of it can and can't show. Then it covers the problems that shaped EMMA's bent grid. Tick Bend the grid in the View tab and the flat grid becomes a sheet with a dip under every mass. It builds on `relativity.md`, which explains what relativity is.
 
 ## 1. Spacetime: what it is and why we need it
 

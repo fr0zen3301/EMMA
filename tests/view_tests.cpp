@@ -489,8 +489,8 @@ void testSkyOrientation() {
         double l, b;  // Galactic longitude and latitude, degrees
         Kind kind;
     };
-    // Sirius from SIMBAD; the Magellanic Clouds from NED. The Orion Nebula's place is make_sky.py's,
-    // worked out from its right ascension and declination, so it checks the color, not the position
+    // Sirius from SIMBAD; the Magellanic Clouds from NED. The Orion Nebula's place is worked out from its
+    // right ascension and declination, the same way the sky image was made, so it checks the color, not the position
     const std::vector<Mark> marks = {
         {"Sirius", 227.23, -8.89, Kind::Star},
         {"Large Magellanic Cloud", 280.5, -32.9, Kind::Cloud},

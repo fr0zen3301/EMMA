@@ -1,6 +1,6 @@
 # Planet surfaces
 
-This document explains how a planet's real surface can be drawn from a map, turned the right way and lit by the Sun, and the problems that shaped how EMMA does it. The code is in `personal/planet-surfaces-code.md`. Zoom in on the Sun, a planet or the Moon, and EMMA draws it turned the way it faced at the simulated moment. Earth shows city lights on its night side and clouds over the day side. The Moon's craters show along the line between day and night, and Saturn has its rings, with the planet's shadow on them and their shadow on the planet.
+This document explains how a planet's real surface can be drawn from a map, turned the right way and lit by the Sun, and the problems that shaped how EMMA does it. Zoom in on the Sun, a planet or the Moon, and EMMA draws it turned the way it faced at the simulated moment. Earth shows city lights on its night side and clouds over the day side. The Moon's craters show along the line between day and night, and Saturn has its rings, with the planet's shadow on them and their shadow on the planet.
 
 ## 1. Planet surfaces: what they are and why we need them
 
